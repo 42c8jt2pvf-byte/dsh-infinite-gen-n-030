@@ -1,7 +1,0 @@
-﻿refactor(preset): 删掉 armor_tool，预设工具表改回整份 standard（v2.0.4）
-
-- armor_tool / mode:"tools" / TOOL_MAP / TOOL_CONFIG / loadToolModule / applyTools 全删（index.js 24.2 KB）
-- bundle/cordis.patch.yml 的 preset-armor.plugins = 装机上 standard.patch.yml 的逐行拷贝 + armor-core
-  （真源由 Electron-as-node 读 app.asar 取出，diff 只差 header / id / order / armor 两行）
-- 安装器 marker 改为 /armor2/scope + complete:true + armor_verify
-- 文档同步：不再有按需加载层
