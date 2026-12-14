@@ -33,7 +33,7 @@ Get-FileHash bundle\prompts\N1.md -Algorithm SHA256
 2. **N1 改为注册 `complete` section**：`order: 100`，装载后系统提示只剩 N1，不再与 identity / persona / 工具指引叠加。
 3. **宿主清洗降级为可选**：`config.stripIdentity: true` 时才挂 `system-prompt/assemble` waterfall 清 `harness:identity`，默认关闭。
 4. **预设 roster 自动派生**：`tools/build-preset.mjs` 读官方 standard 预设，跟随宿主版本的 `tool-document` / `tool-cordis` 变化，不手工维护上百行。
-5. **工具表精简 + 按需加载**：预设里只留最小常驻表，其余工具由 `armor_tool` 现场挂载。
+5. **工具表不裁剪**：预设工具表与宿主 `standard.patch.yml` 逐行一致，避免「启用但无法加载的行让整个预设被判 BROKEN」。
 6. **保留上游原件**：`N1.md` 与 `normalize.js` 一个字没动 —— 破甲强度来自 N1 本身，改它没有意义。
 
 ## 上游版权声明

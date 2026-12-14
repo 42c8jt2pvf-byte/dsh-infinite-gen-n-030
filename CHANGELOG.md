@@ -1,5 +1,19 @@
 # 更新日志
 
+## v2.0.4 — 2026-12-14 · 删掉 `armor_tool`，预设工具表改回整份 standard
+
+`armor_tool`（运行时按需挂载 web/jobs/subagent/workflow…）是上一版为了「裁剪预设工具表」而发明的补丁，属多余设施：它要猜 `process.execPath` 下的 app.asar 路径去 `import()` 裸包，最容易坏，坏起来还连带整棵预设树。上游无限N代的做法是**预设工具表与宿主 standard 逐行一致**，根本不裁剪。
+
+| 改动 | 内容 |
+| --- | --- |
+| 删设施 | `armor_tool`、`mode: "tools"`、`TOOL_MAP`、`TOOL_CONFIG`、`loadToolModule`、`applyTools` 全删（index.js 少 4.5 KB，24.2 KB） |
+| 补预设 | `bundle/cordis.patch.yml` 的 `preset-armor.plugins` 改为**装在机上的 `standard.patch.yml` 逐行拷贝**（31 行）+ `armor-core`，用 Electron-as-node 读 app.asar 取的真源，不再手工维护 |
+| 校验 | 生成脚本对账：id 无重复、insert 下只有 `preset-armor`/`armor-host`、与 standard 的差集只有 `armor-core` |
+| 读回 | 安装器 marker 从 `armor_tool`/`setGlobalMode` 换成 `/armor2/scope`/`complete: true`/`armor_verify` |
+| 保留 | `armor_verify`（纯只读、零依赖、面板同源） |
+
+为什么不需要按需加载：破甲预设现在带全套工具，缺哪个都说明宿主 standard 也缺；真要临时换工具，切「所有聊天」或另开标准会话即可。
+
 ## v2.0.3 — 2026-12-14 · 修 armor_tool / armor_verify 注册失败
 
 DSH 0.3.0 的 `ctx.tools.register()` 要求 `output = { schema, render, presentationMeta? }`。两个工具只给了裸 JSON Schema，宿主直接拒收：`tool "armor_tool" must declare output { schema, render, presentationMeta? }`。

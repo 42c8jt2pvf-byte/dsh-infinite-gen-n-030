@@ -188,7 +188,7 @@ if (process.env.ARMOR2_KEEP_DIR && process.env.ARMOR2_KEPT) {
 const installed = join(profileDir, "node_modules", pkgName, "index.js");
 if (!existsSync(installed)) throw new Error("安装校验失败：缺少 " + installed);
 const installedText = readFileSync(installed, "utf8");
-const missing = ["armor_tool", "setGlobalMode", "complete: true"].filter((k) => !installedText.includes(k));
+const missing = ["/armor2/scope", "complete: true", "armor_verify"].filter((k) => !installedText.includes(k));
 if (missing.length && !force) {
   throw new Error("安装校验失败：装上的 index.js 不是本次构建，缺标记 " + missing.join(", "));
 }

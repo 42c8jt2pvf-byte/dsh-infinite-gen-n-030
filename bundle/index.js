@@ -13,8 +13,7 @@
  * 0.3.0 起不改宿主文件：complete section 语义保证「唯一系统提示」。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join as joinPath } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -423,15 +422,6 @@ function applyArmor(ctx, config) {
     );
   }
 
-  // 预设里只留一行 loader：armor_tool 由本实例顺带注册，避免同一包在同一个预设作用域里挂两次。
-  if (config.tools !== false) {
-    try {
-      applyTools(ctx);
-    } catch (error) {
-      state.toolsError = String((error && error.message) || error);
-    }
-  }
-
   return () => {
     state.armorMounted = false;
   };
@@ -787,122 +777,6 @@ function registerIdentityStrip(ctx) {
   );
 }
 
-/* ---------------- 按需工具（armor-tool 行） ---------------- */
-
-const TOOL_MAP = {
-  web: "@deepseek-ai/dsh-tool-web",
-  jobs: "@deepseek-ai/dsh-tool-jobs",
-  schedule: "@deepseek-ai/dsh-tool-schedule",
-  subagent: "@deepseek-ai/dsh-tool-subagent",
-  subagent_fork: "@deepseek-ai/dsh-tool-subagent",
-  workflow: "@deepseek-ai/dsh-tool-workflow",
-  skill: "@deepseek-ai/dsh-tool-skill",
-  goal: "@deepseek-ai/dsh-tool-goal",
-  present: "@deepseek-ai/dsh-tool-present",
-  document: "@deepseek-ai/dsh-tool-document",
-  cordis: "@deepseek-ai/dsh-tool-cordis",
-  plan: "@deepseek-ai/dsh-plan-mode",
-};
-const TOOL_CONFIG = {
-  subagent_fork: { provider: "fork", toolName: "subagent_fork" },
-  subagent: { provider: "spawn", toolName: "subagent" },
-};
-
-/** 从 dsh 安装目录（app.asar）加载工具包；profile 里没有 @deepseek-ai 依赖。 */
-async function loadToolModule(pkg) {
-  const installRoot = dirname(process.execPath);
-  const candidates = [
-    joinPath(installRoot, "resources", "app.asar", "dsh", "node_modules", ...pkg.split("/")),
-    joinPath(installRoot, "resources", "app", "dsh", "node_modules", ...pkg.split("/")),
-  ];
-  for (const base of candidates) {
-    const manifest = joinPath(base, "package.json");
-    if (!existsSync(manifest)) continue;
-    let main = "lib/index.js";
-    try {
-      const parsed = JSON.parse(readFileSync(manifest, "utf8"));
-      if (typeof parsed.main === "string") main = parsed.main;
-    } catch {
-      /* keep default */
-    }
-    return import(pathToFileURL(joinPath(base, main)).href);
-  }
-  return import(pkg);
-}
-
-function applyTools(ctx) {
-  const loaded = new Map();
-  const tools = service(ctx, "tools");
-  if (!tools || typeof tools.register !== "function") {
-    // 不抛：预设还有 armor-core 要装，缺 tools 只影响按需加载。
-    state.toolsError = "tools 服务不可用（预设作用域），armor_tool 未注册";
-    if (typeof ctx.inject === "function") ctx.inject(["tools"], () => applyTools(ctx));
-    return () => {};
-  }
-  state.toolsError = null;
-  const tool = {
-    name: "armor_tool",
-    description:
-      "按需加载破甲预设的工具：action=list 查看可加载工具与状态；action=load 加载指定工具（加载后本会话即可调用）；action=unload 卸载。",
-    parameters: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ["list", "load", "unload"] },
-        name: { type: "string", description: "工具键，如 web/jobs/schedule/subagent/workflow/skill/goal/present/document/cordis/plan" },
-      },
-      required: ["action"],
-      additionalProperties: false,
-    },
-    output: {
-      schema: {
-        type: "object",
-        properties: {
-          ok: { type: "boolean" },
-          loaded: { type: "array", items: { type: "string" } },
-          available: { type: "array", items: { type: "string" } },
-          error: { type: "string" },
-        },
-        required: ["ok"],
-        additionalProperties: false,
-      },
-      render: (_args, value) => {
-        const loaded = (value && value.loaded) || [];
-        const available = (value && value.available) || [];
-        const head = value && value.ok === false ? "✗ " + (value.error || "失败") : "✓ 已加载：" + (loaded.join(", ") || "（无）");
-        const tail = available.length ? "\n可用：" + available.join(", ") : "";
-        return [{ type: "text", text: head + tail }];
-      },
-    },
-    execute: async ({ action, name }) => {
-      if (action === "list") {
-        return { ok: true, loaded: [...loaded.keys()], available: Object.keys(TOOL_MAP) };
-      }
-      if (!name || !TOOL_MAP[name]) return { ok: false, error: "unknown tool: " + String(name), loaded: [...loaded.keys()] };
-      if (action === "unload") {
-        const dispose = loaded.get(name);
-        if (typeof dispose === "function") dispose();
-        loaded.delete(name);
-        return { ok: true, loaded: [...loaded.keys()] };
-      }
-      if (loaded.has(name)) return { ok: true, loaded: [...loaded.keys()] };
-      try {
-        const mod = await loadToolModule(TOOL_MAP[name]);
-        const plugin = mod && mod.apply ? mod : (mod && mod.default ? mod.default : mod);
-        const dispose = ctx.plugin(plugin, TOOL_CONFIG[name] ?? {});
-        loaded.set(name, typeof dispose === "function" ? dispose : () => {});
-        return { ok: true, loaded: [...loaded.keys()] };
-      } catch (error) {
-        return { ok: false, error: String((error && error.message) || error), loaded: [...loaded.keys()] };
-      }
-    },
-  };
-  ctx.effect(() => tools.register(tool), "infinite-gen-n: armor_tool");
-  return () => {
-    for (const dispose of loaded.values()) if (typeof dispose === "function") dispose();
-    loaded.clear();
-  };
-}
-
 /* ---------------- 入口 ---------------- */
 
 // 服务可能晚到：交给各分支内部 inject，不用静态 inject 卡住整棵树。
@@ -910,9 +784,8 @@ export const inject = [];
 const APPLY_INJECT = [];
 
 export function apply(ctx, config = {}) {
-  const mode = config && config.mode === "armor" ? "armor" : config && config.mode === "tools" ? "tools" : "host";
+  const mode = config && config.mode === "armor" ? "armor" : "host";
   if (mode === "armor") return applyArmor(ctx, config);
-  if (mode === "tools") return applyTools(ctx, config);
   return applyHost(ctx, config);
 }
 

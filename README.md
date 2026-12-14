@@ -23,7 +23,7 @@ DSH 0.3.0 的 system prompt 允许一个 `complete: true` 的 section 顶掉全�
 | 只读自检 | `GET /armor2/state`、`GET /armor2/verify`、工具 `armor_verify` |
 | 生效范围开关 | 仅破甲模式 / 所有聊天，落盘 `<DSH_HOME>/.dsh-infinite-gen-n.json`（上游同格式同路径） |
 | 工作台 | 输入框徽标 + 侧栏「破甲」页（概览 / 验证 / 关于） |
-| 工具按需加载 | 预设里只留最小工具表，其余用 `armor_tool` 现场挂载 |
+| 预设工具表 | 与宿主 `standard.patch.yml` 逐行一致（31 行插件 + `armor-core`），不裁剪、不运行时挂载 |
 
 **不做的事**：不改 `app.asar`、不改 `resources/` 下任何文件、不需要重启后重打补丁。卸载 = 从 profile 移除插件。
 
@@ -60,7 +60,7 @@ node install\install-armor2.mjs --app "C:\Path\To\DeepSeek Harness" --profile de
 
 1. `pnpm pack` 打包 `bundle/` → 落到 `<profile>/.armor2-package.tgz` → `pnpm add file:...`，`node_modules\@local\dsh-infinite-gen-n` 是真实目录（与 `plugin_manager install_bundle` 同款结果）。
 2. 清理上一次安装时，先把 `node_modules` 里不属于 dependencies 的兄弟 bundle 搬到 `.keep-<ts>`，装完搬回来 —— 免得连带删掉你手工铺的其它插件。
-3. 读回校验：装上的 `index.js` 必须含 `armor_tool`、`setGlobalMode`、`complete: true`，且 `prompts/N1.md` 存在；缺任何一项 exit 1。
+3. 读回校验：装上的 `index.js` 必须含 `/armor2/scope`、`complete: true`、`armor_verify`，且 `prompts/N1.md` 存在；缺任何一项 exit 1。
 4. 把包名追加进 `<profile>/package.json` 的 `dsh.profile.bundles`。
 
 ### 3.3 开发模式（改仓库即生效）
@@ -111,7 +111,7 @@ curl http://127.0.0.1:<DSH web 端口>/armor2/verify
 
 | 键 | 默认 | 作用 |
 | --- | --- | --- |
-| `mode` | — | `host`（常驻：路由 + 自检）/ `armor`（预设：N1 + 归一化）/ `tools`（只挂 `armor_tool`） |
+| `mode` | — | `host`（常驻：路由 + 自检工具）/ `armor`（预设：N1 + 归一化） |
 | `normalize` | `true` | 关掉输入归一化（`false`） |
 | `reanchor` | `false` | 多轮重锚开关 |
 | `reanchorEvery` | `6` | 每 N 步追加一条提醒 |
@@ -144,7 +144,7 @@ tools/
 - **只在 Windows 的 DSH 0.3.0 上验证过**。Linux/macOS 未实测（安装器逻辑跨平台，`.cmd` 不通用）。
 - `tool-bash` / `tool-pwsh` 的行用 `!!js process.platform` 条件禁用，非 Windows 平台请自行核对 roster。
 - 生效范围默认 **仅破甲模式**（`local`，无设置文件时）。要全量破甲就切「所有聊天」，或直接写 `{"scope": "global"}`，或设 `GEN4_SCOPE=global`。
-- `armor_tool` 按需挂载的 `subagent` / `workflow` / `skill` 只挂了裸包，组级隔离与技能来源需要宿主侧补齐。
+- 破甲预设用的是与 `standard` 完全一致的工具表（含 subagent / workflow / skill / web / plan 等），因此没有「按需加载」这一层：缺工具就说明宿主那份 `standard.patch.yml` 也没有。
 - **切换只影响后续的 system 组装**：已经开着的会话仍带着旧的 system 消息（DSH 的准入只从现在起追加 supersession，历史留到 compaction），要新开会话或等 compaction 才彻底换掉。
 - `verify` 里 `reanchor` 仍是配置展示项（标 `info`）；`armor-mode` / `section-singleton` / `normalize` / `host-patch-layer` 已改成真探针。
 - N1 每次请求都全量发送（约 136 KB 上下文）。省 token 就切回「仅破甲模式」，别开所有聊天。
