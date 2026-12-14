@@ -1,0 +1,7 @@
+﻿fix(tools): output 改成 { schema, render }（v2.0.3）
+
+DSH 0.3.0 的 ctx.tools.register() 要求 output 带 render，只给裸 schema 会被拒收：
+  tool armor_tool must declare output { schema, render, presentationMeta? }
+- armor_verify / armor_tool 都补 render(args, value) -> [{type:text, text}]
+- 自检 22 项，新增工具形状断言
+- 去掉 package.json / README.md 的 BOM（BOM 会让插件加载直接抛 JSON 解析错）

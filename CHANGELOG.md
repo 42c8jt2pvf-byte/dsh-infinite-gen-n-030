@@ -1,5 +1,14 @@
 # 更新日志
 
+## v2.0.3 — 2026-12-14 · 修 armor_tool / armor_verify 注册失败
+
+DSH 0.3.0 的 `ctx.tools.register()` 要求 `output = { schema, render, presentationMeta? }`。两个工具只给了裸 JSON Schema，宿主直接拒收：`tool "armor_tool" must declare output { schema, render, presentationMeta? }`。
+
+- `armor_verify`（常驻实例）与 `armor_tool`（破甲预设）的 `output` 全部改成 `{ schema, render }`；`render(args, value)` 返回 `[{ type: "text", text }]`
+- 影响面：**破甲本身不受影响**（N1 section、作用范围切换、归一化都与 tools 无关）；只是「自检工具」和「按需加载工具」两个便利能力没挂上
+- 自检 21 → 22 项，新增「工具 output 声明是 { schema, render }」，防止这类形状错误再回归
+- 顺手修掉 `bundle/package.json` / `README.md` 被 PowerShell `Set-Content -Encoding UTF8` 写入的 BOM（BOM 会让 `JSON.parse(package.json)` 直接抛错，等于插件加载失败）
+
 ## v2.0.2 — 2026-12-14 · 修预设加载失败，作用范围改回上游做法
 
 **预设模式加载失败**：插件用静态 `inject: ["systemPrompt"]` 且挂载即 `throw`。服务晚到就让整棵预设树等死，宿主侧只看到「预设加载失败」。242 个会话里 `agentPreset` 从未出现过 `armor`，说明这个预设一次都没成功载入过。

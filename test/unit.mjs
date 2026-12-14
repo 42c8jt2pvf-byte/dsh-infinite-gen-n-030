@@ -40,7 +40,13 @@ const webServer = {
     return () => routes.delete(route.path);
   },
 };
-const tools = { register() { return () => {}; } };
+const registeredTools = [];
+const tools = {
+  register(definition) {
+    registeredTools.push(definition);
+    return () => {};
+  },
+};
 
 function fakeCtx(extra = {}) {
   const ons = [];
@@ -115,7 +121,7 @@ const step = async (name, fn) => {
 };
 
 /* ---------- 1. armor 实例：preset section + 归一化 ---------- */
-const armorCtx = fakeCtx({ services: { systemPrompt } });
+const armorCtx = fakeCtx({ services: { systemPrompt, tools } });
 apply(armorCtx, { mode: "armor" });
 
 await step("armor 注册 preset complete section", () => {
@@ -156,6 +162,16 @@ await step("host 常驻注册归一化监听", () => {
 });
 await step("stripIdentity 默认关闭", () => {
   assert.equal(hostCtx.ons.some(([name]) => name === "system-prompt/assemble"), false);
+});
+// 0.3.0 的 tools 注册要求 output = { schema, render }，历史上漏了 render 导致「注册失败」。
+await step("工具 output 声明是 { schema, render }", () => {
+  assert.ok(registeredTools.length >= 1, "应至少注册 armor_verify");
+  for (const definition of registeredTools) {
+    assert.ok(definition.output && definition.output.schema, definition.name + " 缺 output.schema");
+    assert.equal(typeof definition.output.render, "function", definition.name + " 缺 output.render");
+    const parts = definition.output.render({}, { ok: true, checks: [{ name: "x", pass: true, detail: "d" }] });
+    assert.ok(Array.isArray(parts) && parts[0].type === "text", definition.name + " render 必须返回 text 内容块");
+  }
 });
 
 /* ---------- 3. scope 切换：全程只有 1 个 complete section ---------- */

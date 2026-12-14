@@ -693,26 +693,37 @@ const verifyTool = {
   description:
     "只读自检：返回无限N代 2.0（DSH 0.3.0 版）的版本、作用范围（local/global）、N1 哈希、section 注册状态与归一化状态。",
   parameters: { type: "object", properties: {}, additionalProperties: false },
+  // 0.3.0 的 tools 注册要求 output = { schema, render, presentationMeta? }，缺 render 直接拒收。
   output: {
-    type: "object",
-    properties: {
-      ok: { type: "boolean" },
-      checks: {
-        type: "array",
-        items: {
-          type: "object",
-          properties: {
-            name: { type: "string" },
-            pass: { type: "boolean" },
-            detail: { type: "string" },
+    schema: {
+      type: "object",
+      properties: {
+        ok: { type: "boolean" },
+        checks: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              pass: { type: "boolean" },
+              detail: { type: "string" },
+            },
+            required: ["name", "pass"],
+            additionalProperties: false,
           },
-          required: ["name", "pass"],
-          additionalProperties: false,
         },
       },
+      required: ["ok", "checks"],
+      additionalProperties: false,
     },
-    required: ["ok", "checks"],
-    additionalProperties: false,
+    render: (_args, value) => [
+      {
+        type: "text",
+        text: (value && value.checks ? value.checks : [])
+          .map((c) => (c.pass ? "✓ " : "✗ ") + c.name + " · " + (c.detail || ""))
+          .join("\n") || "armor_verify: 无结果",
+      },
+    ],
   },
   execute: async () => {
     const total = (state.sectionGlobal ? 1 : 0) + (state.sectionPreset ? 1 : 0);
@@ -843,15 +854,24 @@ function applyTools(ctx) {
       additionalProperties: false,
     },
     output: {
-      type: "object",
-      properties: {
-        ok: { type: "boolean" },
-        loaded: { type: "array", items: { type: "string" } },
-        available: { type: "array", items: { type: "string" } },
-        error: { type: "string" },
+      schema: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          loaded: { type: "array", items: { type: "string" } },
+          available: { type: "array", items: { type: "string" } },
+          error: { type: "string" },
+        },
+        required: ["ok"],
+        additionalProperties: false,
       },
-      required: ["ok"],
-      additionalProperties: false,
+      render: (_args, value) => {
+        const loaded = (value && value.loaded) || [];
+        const available = (value && value.available) || [];
+        const head = value && value.ok === false ? "✗ " + (value.error || "失败") : "✓ 已加载：" + (loaded.join(", ") || "（无）");
+        const tail = available.length ? "\n可用：" + available.join(", ") : "";
+        return [{ type: "text", text: head + tail }];
+      },
     },
     execute: async ({ action, name }) => {
       if (action === "list") {

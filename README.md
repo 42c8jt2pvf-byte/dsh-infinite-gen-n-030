@@ -1,4 +1,4 @@
-﻿# 无限N代 2.0 · DSH 0.3.0 移植版
+# 无限N代 2.0 · DSH 0.3.0 移植版
 
 **把 DeepSeek Harness (DSH) 的系统提示整段换成 N1 破甲提示词的插件。** 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换。
 
