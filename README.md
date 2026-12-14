@@ -4,7 +4,7 @@
 
 - 插件包：`bundle/`（Host + Client 两半边，一条 `cordis.patch.yml` 注册预设）
 - 安装器：`install/install-armor2.mjs`（文件级安装进 profile，带读回校验）
-- 自检：`test/unit.mjs`（10 项，不依赖宿主）
+- 自检：`test/unit.mjs`（20 项，不依赖宿主，含模式切换回归）
 - 破甲提示词：`bundle/prompts/N1.md`（139,049 B，sha256 `2c98f11c…`）
 
 > 这是 **上游 [Minglink/dsh-infinite-gen-n](https://github.com/Minglink/dsh-infinite-gen-n) 的 0.3.0 移植**，不是从零重写。`prompts/N1.md` 与 `normalize.js` 与上游逐字节一致，`index.js` / `client.js` 为 0.3.0 重写。许可沿用上游的非商业条款，见 [LICENSE](./LICENSE) 与 [CREDITS.md](./CREDITS.md)。
@@ -145,7 +145,8 @@ tools/
 - `tool-bash` / `tool-pwsh` 的行用 `!!js process.platform` 条件禁用，非 Windows 平台请自行核对 roster。
 - 破甲范围默认 **全部会话**（无 `state/armor2.json` 时 `global: true`）。只想要「破甲预设」的话，进工作台切一次，或直接写 `{"global": false}`。
 - `armor_tool` 按需挂载的 `subagent` / `workflow` / `skill` 只挂了裸包，组级隔离与技能来源需要宿主侧补齐。
-- `verify` 里 `reanchor` / `armor-mode` / `host-patch-layer` 是恒真项（展示用），不是实测探针。
+- **切换只影响后续的 system 组装**：已经开着的会话仍带着旧的 system 消息（DSH 的准入只从现在起追加 supersession，历史留到 compaction），要新开会话或等 compaction 才彻底换掉。
+- `verify` 里 `reanchor` 仍是配置展示项（标 `info`）；`armor-mode` / `section-singleton` / `normalize` / `host-patch-layer` 已改成真探针。
 - N1 每次请求都全量发送（约 136 KB 上下文）。省 token 就切回「仅破甲预设」，别开全部会话。
 
 ## 7. 更新

@@ -10,7 +10,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join as joinPath } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,15 @@ const PKG = (() => {
     return JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
   } catch {
     return { version: "0.0.0" };
+  }
+})();
+
+/** 插件自身所在目录：用于证明它没落在 app.asar 里（即没改宿主）。 */
+const PLUGIN_DIR = (() => {
+  try {
+    return fileURLToPath(new URL(".", import.meta.url));
+  } catch {
+    return "unknown";
   }
 })();
 
@@ -52,7 +61,11 @@ function fileSha(rel) {
 }
 const BUILD_ID = [fileSha("./index.js"), fileSha("./client.js"), fileSha("./normalize.js"), fileSha("./cordis.patch.yml")].join("-");
 
-const SECTION_NAME = "infinite-gen-n:armor-prompt";
+// 两个装载形态各用一个独立的 section 名。DSH 的 assembly 里名字重复会直接抛错
+// （dsh-system-prompt/src/admission.ts:76），且「多于一个生效的 complete section」
+// 会让整个 assembly 失败（dsh-system-prompt/src/index.ts:89）。
+const SECTION_PRESET = "infinite-gen-n:armor-prompt:preset";
+const SECTION_GLOBAL = "infinite-gen-n:armor-prompt:global";
 
 /** 范围开关的落盘位置：<DSH_HOME>/state/armor2.json。 */
 function statePath() {
@@ -92,6 +105,10 @@ const state = {
   armorMounted: false,
   hostMounted: false,
   globalArmor: readMode().global,
+  sectionGlobal: false,
+  sectionPreset: false,
+  normalizeActive: false,
+  modeSubscribers: new Set(),
   presetReady: null,
   normalize: { on: true, rewrites: 0 },
   reanchor: { on: false, every: 6, sent: 0 },
@@ -100,6 +117,17 @@ const state = {
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+/** 模式变化时通知预设实例：它要按新模���挂上或撤掉自己的 complete section。 */
+function emitMode() {
+  for (const fn of state.modeSubscribers) {
+    try {
+      fn(state.globalArmor);
+    } catch {
+      /* 订阅者出错不阻断切换 */
+    }
+  }
 }
 
 function msgText(message) {
@@ -199,22 +227,46 @@ function applyArmor(ctx, config) {
     : 6;
 
   // 整段替换：complete section 是 0.3.0 的原生语义（persona complete 同款）。
+  // 全局模式开着时由宿主实例独占注册，这里必须不注册 —— 两个 effective complete
+  // section 会让 assembly 失败。
   const systemPrompt = service(ctx, "systemPrompt");
   if (!systemPrompt || typeof systemPrompt.section !== "function") {
     throw new Error("infinite-gen-n: systemPrompt service unavailable");
   }
-  ctx.effect(
-    () => systemPrompt.section({
-      name: SECTION_NAME,
+
+  let presetSection = null;
+  const syncPresetSection = () => {
+    if (state.globalArmor) {
+      if (typeof presetSection === "function") presetSection();
+      presetSection = null;
+      state.sectionPreset = false;
+      return;
+    }
+    if (typeof presetSection === "function") return;
+    presetSection = systemPrompt.section({
+      name: SECTION_PRESET,
       order: 100,
       text: PROMPT,
       complete: true,
-    }),
-    "infinite-gen-n: complete armor prompt",
-  );
+    });
+    state.sectionPreset = true;
+  };
 
-  // 全部会话模式开启时，归一化交给常驻实例统一处理，避免同一条消息被改写两次。
-  if (state.normalize.on && !state.globalArmor) {
+  ctx.effect(() => {
+    syncPresetSection();
+    state.modeSubscribers.add(syncPresetSection);
+    return () => {
+      state.modeSubscribers.delete(syncPresetSection);
+      if (typeof presetSection === "function") presetSection();
+      presetSection = null;
+      state.sectionPreset = false;
+    };
+  }, "infinite-gen-n: preset complete section");
+
+  // 归一化监听常驻：两个形态各注册一条，靠运行期标志互斥。
+  // 旧实现按「挂载那一刻」的 state.globalArmor 决定注册与否，切到仅预设时宿主撤掉了
+  // 自己的监听、armor 实例却从未注册，净结果两边都不改写。
+  if (state.normalize.on) {
     ctx.effect(
       () => ctx.on("agent/pre-step", async (payload, next) => {
         const decision = await next();
@@ -270,6 +322,18 @@ function jsonResponse(res, status, value) {
   res.end(body);
 }
 
+/** 切换接口的统一回包：把「真正生效了什么」一起返回，别让前端拿 flag 猜。 */
+function modeSnapshot(extra = {}) {
+  return {
+    ok: true,
+    globalArmor: Boolean(state.globalArmor),
+    sectionGlobal: state.sectionGlobal,
+    sectionPreset: state.sectionPreset,
+    normalizeActive: state.normalizeActive,
+    ...extra,
+  };
+}
+
 function registerRoutes(ctx) {
   let webServer = null;
   try {
@@ -291,6 +355,10 @@ function registerRoutes(ctx) {
       armorMounted: state.armorMounted,
       hostMounted: state.hostMounted,
       globalArmor: Boolean(state.globalArmor),
+      sectionGlobal: state.sectionGlobal,
+      sectionPreset: state.sectionPreset,
+      sectionCount: (state.sectionGlobal ? 1 : 0) + (state.sectionPreset ? 1 : 0),
+      normalizeActive: state.normalizeActive,
       normalize: state.normalize,
       reanchor: state.reanchor,
       startedAt: state.startedAt,
@@ -305,11 +373,12 @@ function registerRoutes(ctx) {
       { name: "build-id", pass: /^[0-9a-f]{8}(-[0-9a-f]{8}){3}$/.test(state.buildId), detail: state.buildId },
       { name: "prompt-sha", pass: /^[0-9a-f]{64}$/.test(state.promptSha), detail: state.promptSha.slice(0, 16) + "…" },
       { name: "prompt-bytes", pass: state.promptBytes > 1000, detail: state.promptBytes + " bytes" },
-      { name: "armor-mounted", pass: state.armorMounted, detail: state.armorMounted ? "complete section active" : "未装载（未选中 armor 预设）" },
-      { name: "normalize", pass: state.normalize.on, detail: state.normalize.on ? "on" : "off" },
-      { name: "reanchor", pass: true, detail: state.reanchor.on ? "on / every " + state.reanchor.every : "off" },
-      { name: "armor-mode", pass: true, detail: state.globalArmor ? "全部会话（global complete section）" : "仅破甲预设（preset complete section）" },
-      { name: "host-patch-layer", pass: true, detail: "none（0.3.0 原生 complete section，不再改宿主）" },
+      { name: "armor-mounted", pass: state.armorMounted || state.sectionGlobal, detail: state.sectionGlobal ? "global complete section" : state.sectionPreset ? "preset complete section" : "未装载" },
+      { name: "normalize", pass: state.normalizeActive && state.normalize.on, detail: state.normalize.on ? (state.normalizeActive ? "on（监听已挂）" : "off（监听缺失）") : "off（配置关闭）" },
+      { name: "reanchor", pass: true, info: true, detail: state.reanchor.on ? "on / every " + state.reanchor.every : "off" },
+      { name: "armor-mode", pass: state.globalArmor ? state.sectionGlobal : state.sectionPreset, detail: "global=" + Boolean(state.globalArmor) + " · sectionGlobal=" + state.sectionGlobal + " · sectionPreset=" + state.sectionPreset },
+      { name: "section-singleton", pass: (state.sectionGlobal ? 1 : 0) + (state.sectionPreset ? 1 : 0) <= 1, detail: "生效 complete section " + ((state.sectionGlobal ? 1 : 0) + (state.sectionPreset ? 1 : 0)) + " 个（必须 ≤1）" },
+      { name: "host-patch-layer", pass: !PLUGIN_DIR.includes("app.asar"), detail: PLUGIN_DIR },
     ];
     jsonResponse(res, 200, { ok: true, checks });
   };
@@ -320,7 +389,7 @@ function registerRoutes(ctx) {
       const url = new URL(req.url || "/", "http://localhost");
       const raw = url.searchParams.get("global");
       if (raw === null) {
-        jsonResponse(res, 200, { ok: true, globalArmor: Boolean(state.globalArmor) });
+        jsonResponse(res, 200, modeSnapshot());
         return;
       }
       const global = raw === "1" || raw === "true";
@@ -332,7 +401,7 @@ function registerRoutes(ctx) {
         return;
       }
       writeMode(global);
-      jsonResponse(res, 200, { ok: true, globalArmor: Boolean(state.globalArmor), via: "GET" });
+      jsonResponse(res, 200, modeSnapshot({ via: "GET" }));
       return;
     }
     if (req.method !== "POST") {
@@ -360,7 +429,7 @@ function registerRoutes(ctx) {
         return;
       }
       writeMode(global);
-      jsonResponse(res, 200, { ok: true, globalArmor: Boolean(state.globalArmor) });
+      jsonResponse(res, 200, modeSnapshot());
     });
   };
 
@@ -401,8 +470,9 @@ const verifyTool = {
       { name: "version", pass: true, detail: state.version },
       { name: "revision", pass: true, detail: state.revision },
       { name: "prompt-sha", pass: true, detail: state.promptSha },
-      { name: "armor-mounted", pass: state.armorMounted, detail: String(state.armorMounted) },
-      { name: "normalize", pass: state.normalize.on, detail: state.normalize.on ? "on" : "off" },
+      { name: "armor-mounted", pass: state.armorMounted || state.sectionGlobal, detail: state.sectionGlobal ? "global complete section" : state.sectionPreset ? "preset complete section" : "未装载" },
+      { name: "section-singleton", pass: (state.sectionGlobal ? 1 : 0) + (state.sectionPreset ? 1 : 0) <= 1, detail: "生效 complete section " + ((state.sectionGlobal ? 1 : 0) + (state.sectionPreset ? 1 : 0)) + " 个" },
+      { name: "normalize", pass: state.normalizeActive && state.normalize.on, detail: state.normalizeActive ? "on" : "off（监听缺失）" },
       { name: "reanchor", pass: true, detail: state.reanchor.on ? "on" : "off" },
     ],
   }),
@@ -557,7 +627,6 @@ function applyHost(ctx, config) {
   if (config && config.stripIdentity === true) registerIdentityStrip(ctx);
 
   let globalDispose = null;
-  let normalizeDispose = null;
 
   const applyGlobal = (on) => {
     if (on) {
@@ -565,32 +634,40 @@ function applyHost(ctx, config) {
         const systemPrompt = service(ctx, "systemPrompt");
         if (systemPrompt && typeof systemPrompt.section === "function") {
           globalDispose = systemPrompt.section({
-            name: "infinite-gen-n:armor-prompt",
+            name: SECTION_GLOBAL,
             order: 100,
             text: PROMPT,
             complete: true,
           });
+          state.sectionGlobal = true;
         }
-      }
-      if (normalizeDispose === null && state.normalize.on) {
-        normalizeDispose = ctx.on("agent/pre-step", async (_payload, next) => {
-          const decision = await next();
-          try {
-            if (!state.globalArmor) return decision; // 关闭后立即停止改写
-            return normalizeDecision(decision);
-          } catch {
-            return decision;
-          }
-        });
       }
     } else {
       if (typeof globalDispose === "function") globalDispose();
       globalDispose = null;
-      if (typeof normalizeDispose === "function") normalizeDispose();
-      normalizeDispose = null;
+      state.sectionGlobal = false;
     }
+    // 先落标志再通知：预设实例要按新值决定挂上还是撤掉自己的 section。
     state.globalArmor = Boolean(on);
+    emitMode();
   };
+
+  // 归一化监听常驻，只按运行期标志决定是否改写；切换模式不再挂/卸监听。
+  if (state.normalize.on) {
+    ctx.effect(
+      () => ctx.on("agent/pre-step", async (_payload, next) => {
+        const decision = await next();
+        try {
+          if (!state.globalArmor) return decision; // 仅预设模式交给 armor 实例
+          return normalizeDecision(decision);
+        } catch {
+          return decision;
+        }
+      }),
+      "infinite-gen-n: host input normalization",
+    );
+    state.normalizeActive = true;
+  }
 
   state.setGlobalMode = applyGlobal;
   ctx.effect(() => {
@@ -608,6 +685,7 @@ function applyHost(ctx, config) {
 
   return () => {
     state.hostMounted = false;
+    state.normalizeActive = false;
   };
 }
 

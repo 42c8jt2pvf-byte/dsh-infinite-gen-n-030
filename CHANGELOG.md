@@ -1,5 +1,22 @@
 # 更新日志
 
+## v2.0.1 — 2026-12-14 · 修「破甲范围」切换失效
+
+2.0.0 的「仅破甲预设 / 全部会话」切换写进去了但不生效，根因三条，全在索引层：
+
+| # | 问题 | 处置 |
+| --- | --- | --- |
+| 1 | 宿主层和预设层用**同一个** section 名注册 `complete` section；DSH 的 assembly 里名字重复直接抛错，且「多于一个生效的 complete section」会让 assembly 失败 | 拆成 `…:global` / `…:preset` 两个名字，并且全局模式开着时预设实例**不注册** |
+| 2 | 归一化监听按「挂载那一刻」的模式快照决定是否注册；切到仅预设时宿主撤掉自己的监听、预设实例却从未注册，净结果两边都不改写 | 两个实例都常驻注册，只靠运行期标志互斥；切换不再挂/卸监听 |
+| 3 | `/armor2/verify` 里 `armor-mode`、`reanchor`、`host-patch-layer` 是恒真项，面板绿灯证明不了切换 | 换成真探针：`section-singleton`（生效 section 必须 ≤1）、`normalize`（监听是否真挂上）、`host-patch-layer`（插件目录是否落在 `app.asar` 里） |
+
+顺带：
+
+- `/armor2/state` 新增 `sectionGlobal` / `sectionPreset` / `sectionCount` / `normalizeActive`，面板「概览」多一张「生效 section」卡。
+- `/armor2/mode` 回包从 `{ok, globalArmor}` 改成 `{ok, globalArmor, sectionGlobal, sectionPreset, normalizeActive}`——切换结果不再让前端猜。
+- 自检从 10 项扩到 20 项，新增「来回切不泄漏 section」「全局开着时预设让位」两组回归。
+- UI 写明一条机制限制：**切换只影响后续的 system 组装**，已经开着的会话仍带着旧的 system 消息，要新开会话或等 compaction 才彻底换掉。
+
 ## v2.0.0 — 2026-12-14 · 首个 DSH 0.3.0 版本
 
 上游 1.1.0 是给 DSH 0.2.2 写的：靠 65+ 条宿主补丁改 `app.asar` 里的文件，每次 DSH 升级都要重打，pattern 一变就 `clean-failed`。0.3.0 给了原生 `complete` system-prompt section，这一版整个换轨。

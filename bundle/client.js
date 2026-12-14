@@ -131,6 +131,7 @@ window.__ModuleLoader__.load({
         h("p", { style: css.hint }, global
           ? "全部会话：所有预设都用 N1（complete section 挂在宿主层）。"
           : "仅破甲预设：只有选择「破甲」预设的会话用 N1，其余会话保持原样。"),
+        h("p", { style: css.hint }, "切换只改变后续的 system 组装：已经开着的会话仍带着旧的 system 消息，要新开会话或等 compaction 才会彻底换掉。"),
       );
     }
 
@@ -144,6 +145,10 @@ window.__ModuleLoader__.load({
         ["N1 提示词", (data.promptBytes / 1024).toFixed(1) + " KB"],
         ["提示词 SHA-256", data.promptSha],
         ["破甲范围", data.globalArmor ? "全部会话" : "仅破甲预设"],
+        ["生效 section", data.sectionCount === 1
+          ? (data.sectionGlobal ? "宿主层 :global" : "预设层 :preset")
+          : (data.sectionCount === 0 ? "无（仅预设模式下需选中 armor 预设）" : "异常：同时挂了 " + data.sectionCount + " 个")],
+        ["归一化监听", data.normalizeActive ? "已挂载" : "缺失"],
         ["预设装载", data.armorMounted ? "已装载（complete section）" : data.globalArmor ? "已装载（宿主层）" : "未装载：先在新建会话里选择 armor 预设"],
         ["输入归一化", data.normalize && data.normalize.on ? "开启 · 已改写 " + data.normalize.rewrites + " 次" : "关闭"],
         ["多轮重锚", data.reanchor && data.reanchor.on ? "开启 · 每 " + data.reanchor.every + " 步" : "关闭"],
@@ -165,7 +170,7 @@ window.__ModuleLoader__.load({
       return h("div", null,
         checks.map((c) =>
           h("div", { key: c.name, style: css.row },
-            h("span", { style: css.badge(c.pass) }, c.pass ? "✓" : "✗"),
+            h("span", { style: css.badge(c.info ? true : c.pass) }, c.info ? "i" : c.pass ? "✓" : "✗"),
             h("span", { style: { ...css.mono, minWidth: 170 } }, c.name),
             h("span", { style: { color: C.sub, flex: 1 } }, c.detail || ""),
           ),
