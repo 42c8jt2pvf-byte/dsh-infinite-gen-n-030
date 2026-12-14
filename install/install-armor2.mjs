@@ -12,6 +12,7 @@
 //   --bundle <dir>      插件包目录，默认本脚本上一级的 bundle/
 //   --link              软链安装（开发期改仓库即生效，不发版）
 //   --force             校验失败也继续（不建议）
+//   --dry-run           只解析路径并打印结果，不打包不安装
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -45,6 +46,10 @@ function candidateAppRoots() {
   const out = [];
   if (opt("app")) out.push(resolve(opt("app")));
   if (process.env.DSH_APP_ROOT) out.push(resolve(process.env.DSH_APP_ROOT));
+  // 便携布局：DSH_HOME 常常就放在安装目录下面（<app>/dsh-home），父目录即 app root。
+  for (const home of [opt("dsh-home"), process.env.DSH_HOME]) {
+    if (home && home.trim()) out.push(dirname(resolve(home.trim())));
+  }
   const local = process.env.LOCALAPPDATA;
   const pf = process.env.ProgramFiles;
   const pf86 = process.env["ProgramFiles(x86)"];
@@ -61,7 +66,7 @@ if (!appRoot) {
   throw new Error(
     [
       "找不到 DSH 安装目录。请用 --app 指定，例如：",
-      '  node install-armor2.mjs --app "C:\\\\Path\\\\To\\\\DeepSeek Harness" --profile desktop',
+      '  node install-armor2.mjs --app "C:\\Path\\To\\DeepSeek Harness" --profile desktop',
       "该目录里应存在：",
       "  " + NODE_REL,
       "  " + PNPM_REL,
@@ -106,6 +111,11 @@ console.log("[armor2] app     =", appRoot);
 console.log("[armor2] dshHome =", dshHome);
 console.log("[armor2] bundle  =", bundle);
 console.log("[armor2] profile =", profileDir);
+
+if (flag("dry-run")) {
+  console.log("[armor2] dry-run：路径解析通过，未打包、未安装。去掉 --dry-run 才会真正执行。");
+  process.exit(0);
+}
 
 /* ---------- 安装 ---------- */
 
