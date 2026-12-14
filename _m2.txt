@@ -1,0 +1,8 @@
+﻿ui(badge): 点击徽标即时反馈 + 键盘可达（v2.0.5）
+
+对照 cordis-client-runner 的 120 条 slot 契约与 IG5 的实际用法重审 UI 层：
+- 徽标点击乐观更新 + refresh() 立刻回读，不再等 8s 轮询
+- 轮询统一 4s；失败显示红点 + 「破甲切换失败」+ title 带错误
+- role=button / tabIndex / Enter·Space / aria-pressed
+- 面板 ModeSwitch 同样立刻回读
+- 不加 conversation.view 与 sidebar.panellist.trailing（与面板重复，属多余入口）

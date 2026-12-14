@@ -1,5 +1,23 @@
 # 更新日志
 
+## v2.0.5 — 2026-12-15 · UI 层审计：徽标点击即时反馈
+
+对着 `@deepseek-ai/cordis-client-runner` 里那份 **120 条 slot 契约** 和无限五代（IG5）的实际用法重审了一遍 UI 层，只改交互反馈，不加新入口。
+
+| 项 | 之前 | 现在 |
+| --- | --- | --- |
+| 点击徽标 | POST 成功也要等下一轮 8s 轮询，字才变——像没反应 | 乐观更新：点下去字立刻翻，`refresh()` 立刻回读，1.2s 后交回真实值 |
+| 轮询 | 8s / 5s | 统一 4s |
+| 失败可见 | 静默 | 点变红点、文案「破甲切换失败」，title 里带错误原文 |
+| 键盘 | 只能点 | `role=button` + `tabIndex` + Enter/Space，`aria-pressed` 报当前范围 |
+| 面板切换 | 切换后等轮询 | 同样 `refresh()` 立刻回读 |
+
+slot 选择复核（120 条契约里挑的）：
+- `conversation.input.dock`（list / session）——「composer 卡片上方的整宽条目」，与上游 1.x、IG5 同一位置
+- `sidebar.panellist`（list / root）——全局面板图标，IG5 同款
+- `main`（keyed / root）——按侧栏条目 id 选中主区，面板本体
+- **不加** `conversation.view`（IG5 用它开会话内标签页）与 `sidebar.panellist.trailing`：前者和面板重复，后者只是把状态再抄一份到侧栏，属多余入口
+
 ## v2.0.4 — 2026-12-14 · 删掉 `armor_tool`，预设工具表改回整份 standard
 
 `armor_tool`（运行时按需挂载 web/jobs/subagent/workflow…）是上一版为了「裁剪预设工具表」而发明的补丁，属多余设施：它要猜 `process.execPath` 下的 app.asar 路径去 `import()` 裸包，最容易坏，坏起来还连带整棵预设树。上游无限N代的做法是**预设工具表与宿主 standard 逐行一致**，根本不裁剪。

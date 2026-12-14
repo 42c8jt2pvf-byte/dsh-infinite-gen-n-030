@@ -72,6 +72,7 @@ window.__ModuleLoader__.load({
 
     function useJson(url, intervalMs) {
       const [state, setState] = React.useState({ loading: true, data: null, error: null });
+      const [nonce, setNonce] = React.useState(0);
       React.useEffect(() => {
         let alive = true;
         const load = () =>
@@ -82,8 +83,10 @@ window.__ModuleLoader__.load({
         load();
         const timer = intervalMs ? setInterval(load, intervalMs) : null;
         return () => { alive = false; if (timer) clearInterval(timer); };
-      }, [url, intervalMs]);
-      return state;
+      }, [url, intervalMs, nonce]);
+      // 点完立刻重新取一次，别等下一轮轮询——否则按钮像没反应。
+      const refresh = React.useCallback(() => setNonce((n) => n + 1), []);
+      return { ...state, refresh };
     }
 
     /** 切换作用范围：照搬上游做法，POST {scope:"local"|"global"}，写设置文件热生效。 */
@@ -101,36 +104,67 @@ window.__ModuleLoader__.load({
     }
 
     function Badge() {
-      const { data } = useJson("/armor2/state", 8000);
+      const { data, error, refresh } = useJson("/armor2/state", 4000);
       const [busy, setBusy] = React.useState(false);
-      const on = Boolean(data && data.ok && (data.armorMounted || data.scope === "global" || data.sectionCount === 1));
-      const global = Boolean(data && data.scope === "global");
-      const text = !data
-        ? "破甲未连接 · 无限N代"
-        : global
-          ? "破甲已开启 · 全部模式"
-          : on
-            ? "破甲已开启 · 无限N代"
-            : "破甲待命 · 无限N代";
+      const [optimistic, setOptimistic] = React.useState(null);
+      const [fail, setFail] = React.useState(null);
+      const scope = optimistic || (data && data.scope) || null;
+      const global = scope === "global";
+      const connected = Boolean(data && data.ok);
+      const on = Boolean(connected && (global || data.armorMounted || data.sectionCount === 1));
+      const text = fail
+        ? "破甲切换失败 · 无限N代"
+        : !connected
+          ? "破甲未连接 · 无限N代"
+          : global
+            ? "破甲已开启 · 全部模式"
+            : on
+              ? "破甲已开启 · 无限N代"
+              : "破甲待命 · 无限N代";
+      const title = fail
+        ? fail
+        : !connected
+          ? "等待 /armor2/state" + (error ? "（" + error + "）" : "")
+          : "无限N代 " + data.version + " · " + data.revision + " · 点击切换到「" + (global ? "仅破甲模式" : "所有聊天") + "」";
       const toggle = () => {
-        if (busy || !data) return;
+        if (busy || !connected) return;
+        const next = global ? "local" : "global";
         setBusy(true);
-        postScope(global ? "local" : "global")
-          .catch(() => {})
-          .finally(() => setBusy(false));
+        setFail(null);
+        setOptimistic(next); // 立刻翻字，不等轮询
+        postScope(next)
+          .then(() => refresh())
+          .catch((e) => {
+            setOptimistic(null);
+            setFail("切换失败：" + String(e && e.message || e));
+          })
+          .finally(() => {
+            setBusy(false);
+            setTimeout(() => setOptimistic(null), 1200);
+          });
       };
       return h("div", {
-        style: { ...css.wrap(on), cursor: busy ? "progress" : "pointer" },
-        title: "无限N代 2.0 · " + (data ? data.revision + " · 点击切换 " + (global ? "仅破甲模式" : "所有聊天") : "等待 /armor2/state"),
+        style: { ...css.wrap(on), cursor: busy ? "progress" : connected ? "pointer" : "default" },
+        title,
+        role: "button",
+        tabIndex: 0,
+        "aria-pressed": global,
+        "aria-label": text,
         onClick: toggle,
+        onKeyDown: (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggle();
+          }
+        },
       },
-        h("span", { style: css.dot(on) }),
+        h("span", { style: css.dot(fail ? false : on) }),
         h("span", null, text),
       );
     }
 
     function ModeSwitch() {
-      const { data } = useJson("/armor2/state", 5000);
+      const { data, refresh } = useJson("/armor2/state", 4000);
       const [busy, setBusy] = React.useState(false);
       const [err, setErr] = React.useState(null);
       const global = Boolean(data && data.scope === "global");
@@ -138,6 +172,7 @@ window.__ModuleLoader__.load({
         setBusy(true);
         setErr(null);
         postScope(next ? "global" : "local")
+          .then(() => refresh())
           .catch((e) => setErr(String(e && e.message || e)))
           .finally(() => setBusy(false));
       };
