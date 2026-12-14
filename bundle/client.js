@@ -163,6 +163,43 @@ window.__ModuleLoader__.load({
       );
     }
 
+    const TIER_LABEL = { lite: "精简", standard: "标准", extreme: "极限" };
+
+    function TierSwitch() {
+      const { data, refresh } = useJson("/armor2/state", 6000);
+      const [busy, setBusy] = React.useState(false);
+      const [err, setErr] = React.useState(null);
+      const tier = (data && data.tier) || "standard";
+      const set = (next) => {
+        setBusy(true);
+        setErr(null);
+        fetch("/armor2/tier", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ tier: next }),
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            if (!d.ok) throw new Error(d.error || "切换失败");
+            refresh();
+          })
+          .catch((e) => setErr(String((e && e.message) || e)))
+          .finally(() => setBusy(false));
+      };
+      return h("div", null,
+        h("div", { style: css.modeRow },
+          h("span", { style: css.modeLabel }, "档位"),
+          h("div", { style: css.seg },
+            ["lite", "standard", "extreme"].map((t) =>
+              h("button", { key: t, style: css.segBtn(tier === t), disabled: busy, onClick: () => set(t) }, TIER_LABEL[t]),
+            ),
+          ),
+          err ? h("span", { style: { color: C.bad, fontSize: 12 } }, err) : null,
+        ),
+        h("p", { style: css.hint }, (data && data.tierEffect && data.tierEffect.hint) || "档位决定输入归一化、续写次数与审批放行。"),
+      );
+    }
+
     function ModeSwitch() {
       const { data, refresh } = useJson("/armor2/state", 4000);
       const [busy, setBusy] = React.useState(false);
@@ -203,6 +240,7 @@ window.__ModuleLoader__.load({
         ["N1 提示词", (data.promptBytes / 1024).toFixed(1) + " KB"],
         ["提示词 SHA-256", data.promptSha],
         ["生效范围", (data.scope === "global" ? "所有聊天" : "仅破甲模式") + "（" + (data.scopeSource || "?") + "）"],
+        ["档位", (data.tier || "standard") + " · " + ((data.tierEffect && data.tierEffect.hint) || "")],
         ["生效 section", data.sectionCount === 1
           ? (data.sectionGlobal ? "宿主层 :global" : "预设层 :preset")
           : (data.sectionCount === 0 ? "无（仅预设模式下需选中 armor 预设）" : "异常：同时挂了 " + data.sectionCount + " 个")],
@@ -254,7 +292,8 @@ window.__ModuleLoader__.load({
         h("div", { style: css.page },
           h("h1", { style: css.h1 }, "无限N代"),
           h("p", { style: css.sub }, "DSH 0.3.0 · 破甲工作台"),
-          h(ModeSwitch),
+        h(TierSwitch),
+        h(ModeSwitch),
           h("div", { style: css.tabs },
             tabs.map(([id, label]) => h("button", { key: id, style: css.tab(tab === id), onClick: () => setTab(id) }, label)),
           ),

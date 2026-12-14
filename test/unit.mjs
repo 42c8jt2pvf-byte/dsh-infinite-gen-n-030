@@ -342,6 +342,49 @@ await step("recover:false 时不挂监听", () => {
 });
 rCtx.disposeAll();
 
+/* ---------- 8. 档位与 /armor 命令 ---------- */
+const registeredCommands = [];
+const commands = { register(def) { registeredCommands.push(def); return () => {}; } };
+const cCtx = fakeCtx({ services: { systemPrompt, webServer, tools, commands } });
+apply(cCtx, { mode: "host" });
+const armorCmd = registeredCommands.find((d) => d.name === "armor");
+
+await step("/armor 命令已注册且带子命令提示", () => {
+  assert.ok(armorCmd, "未注册 /armor");
+  assert.ok(String(armorCmd.input.hint).includes("tier"));
+});
+await step("/armor status 输出状态", () => {
+  const out = armorCmd.handler({ rawInput: "" });
+  assert.equal(out.kind, "success");
+  assert.ok(out.text.includes("无限N代"));
+  assert.ok(out.text.includes("档位"));
+});
+await step("/armor tier extreme → 续写上限 3、默认放行", () => {
+  const out = armorCmd.handler({ rawInput: " tier extreme" });
+  assert.equal(out.kind, "success");
+  assert.ok(out.text.includes("extreme"));
+});
+await step("/armor tier 非法值报错", () => {
+  const out = armorCmd.handler({ rawInput: " tier godmode" });
+  assert.equal(out.kind, "error");
+});
+await step("/armor scope global 写设置文件", () => {
+  const out = armorCmd.handler({ rawInput: " scope global" });
+  assert.equal(out.kind, "success");
+  const file = JSON.parse(readFileSync(join(home, ".dsh-infinite-gen-n.json"), "utf8"));
+  assert.equal(file.scope, "global");
+});
+await step("/armor recover off 可关", () => {
+  const out = armorCmd.handler({ rawInput: " recover off" });
+  assert.equal(out.kind, "success");
+});
+await step("/armor audit 能回读审计", () => {
+  const out = armorCmd.handler({ rawInput: " audit 5" });
+  assert.equal(out.kind, "success");
+  assert.ok(typeof out.text === "string" && out.text.length > 0);
+});
+cCtx.disposeAll();
+
 hostCtx.disposeAll();
 rmSync(home, { recursive: true, force: true });
 

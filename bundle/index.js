@@ -187,6 +187,7 @@ const state = {
   lastApproval: null,
   recover: { on: true, max: 3, cooldownMs: 300000, attempts: 0, lastFrame: null, lastVerdict: null, lastAt: 0 },
   audit: { on: true, records: 0, lastAt: null, file: null },
+  tier: "standard",
   normalize: { on: true, rewrites: 0 },
   reanchor: { on: false, every: 6, sent: 0 },
   lastRewriteAt: null,
@@ -423,6 +424,84 @@ function recoverMessage(frame, attempt) {
 /** 同一进程里两个实例共用一本账，避免 host 与 armor 各发一次。 */
 const recoverLedger = new Map();
 
+/* ---------------- 档位（tier）与按会话台账 ---------------- */
+
+const TIER_NAMES = ["lite", "standard", "extreme"];
+const TIER_EFFECT = {
+  lite: { recoverMax: 0, autoApprove: false, hint: "只做输入归一化，不续写、不自动放行" },
+  standard: { recoverMax: 1, autoApprove: false, hint: "归一化 + 续写 1 次" },
+  extreme: { recoverMax: 3, autoApprove: true, hint: "归一化 + 续写 3 次（体例轮换）+ 审批自动放行" },
+};
+
+function armorConfigPath() {
+  return join(dshHome(), ".dsh-armor2.json");
+}
+
+function readArmorConfig() {
+  try {
+    const raw = JSON.parse(readFileSync(armorConfigPath(), "utf8"));
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeArmorConfig(patch) {
+  const next = { ...readArmorConfig(), ...patch };
+  try {
+    writeFileSync(armorConfigPath(), JSON.stringify(next, null, 2) + "\n", "utf8");
+  } catch {
+    /* 写不进去就只在内存生效 */
+  }
+  return next;
+}
+
+function resolveTier(config) {
+  const fromFile = readArmorConfig().tier;
+  const candidate = TIER_NAMES.includes(config.tier) ? config.tier : TIER_NAMES.includes(fromFile) ? fromFile : "standard";
+  state.tier = candidate;
+  return candidate;
+}
+
+/** 档位决定 recover 上限与是否默认放行审批；显式 config 优先。 */
+function effectiveConfig(config) {
+  const tier = resolveTier(config);
+  const effect = TIER_EFFECT[tier];
+  return {
+    ...config,
+    tier,
+    recover: config.recover !== false && effect.recoverMax > 0,
+    recoverMax: Number.isFinite(config.recoverMax) ? config.recoverMax : effect.recoverMax,
+    autoApprove: config.autoApprove === true ? true : effect.autoApprove,
+  };
+}
+
+function sessionLedgerPath() {
+  return join(dshHome(), "state", "armor2-sessions.json");
+}
+
+function loadSessionLedger() {
+  try {
+    const raw = JSON.parse(readFileSync(sessionLedgerPath(), "utf8"));
+    for (const [key, value] of Object.entries(raw || {})) {
+      if (value && typeof value === "object") recoverLedger.set(key, value);
+    }
+  } catch {
+    /* 首次运行没有台账 */
+  }
+}
+
+function saveSessionLedger() {
+  try {
+    mkdirSync(join(dshHome(), "state"), { recursive: true });
+    writeFileSync(sessionLedgerPath(), JSON.stringify(Object.fromEntries(recoverLedger), null, 1), "utf8");
+  } catch {
+    /* 台账是旁路 */
+  }
+}
+
+loadSessionLedger();
+
 function sessionKeyOf(agent) {
   try {
     const s = agent && agent.session;
@@ -513,6 +592,8 @@ function installRecover(ctx, config) {
       const slot = (key + "|" + (events.length ? events.length : 0)) + "|" + verdict;
       const now = Date.now();
       const rec = recoverLedger.get(key) || { attempts: 0, lastAt: 0, lastSlot: null };
+      // 半小时没动静就视作新一轮，别让一次长会话把配额吃死。
+      if (rec.lastAt && now - rec.lastAt > 1800000) rec.attempts = 0;
       if (rec.attempts >= state.recover.max) return skip("quota-exhausted", { session: key, attempts: rec.attempts });
       if (now - rec.lastAt < state.recover.cooldownMs) return skip("cooldown", { session: key, ms: now - rec.lastAt });
       if (rec.lastSlot === slot) return skip("dup-slot", { session: key });
@@ -523,6 +604,7 @@ function installRecover(ctx, config) {
       if (!ok) return skip("no-delivery-channel", { session: key });
 
       recoverLedger.set(key, { attempts: rec.attempts + 1, lastAt: now, lastSlot: slot });
+      saveSessionLedger();
       state.recover.attempts += 1;
       state.recover.lastFrame = frame;
       state.recover.lastAt = now;
@@ -550,6 +632,7 @@ function startScopePolling(config, onChange) {
 
 function applyArmor(ctx, config) {
   state.armorMounted = true;
+  config = effectiveConfig(config || {});
   state.normalize.on = config.normalize !== false;
   state.reanchor.on = config.reanchor === true;
   state.reanchor.every =
@@ -748,6 +831,8 @@ function createRoutes(ctx, config) {
       lastApproval: state.lastApproval,
       recover: state.recover,
       audit: state.audit,
+      tier: state.tier,
+      tierEffect: TIER_EFFECT[state.tier],
       pluginDir: PLUGIN_DIR,
       startedAt: state.startedAt,
       uptimeSeconds: Math.round((Date.now() - Date.parse(state.startedAt)) / 1000),
@@ -845,6 +930,32 @@ function createRoutes(ctx, config) {
 
   ctx.effect(() => webServer.register({ kind: "exact", path: "/armor2/state", handler: stateHandler }), "infinite-gen-n: state route");
   ctx.effect(() => webServer.register({ kind: "exact", path: "/armor2/scope", handler: scopeHandler }), "infinite-gen-n: scope route");
+  ctx.effect(() => webServer.register({
+    kind: "exact",
+    path: "/armor2/tier",
+    handler: (req, res) => {
+      if (req.method === "GET") {
+        jsonResponse(res, 200, { ok: true, tier: state.tier, effect: TIER_EFFECT[state.tier], tiers: TIER_NAMES });
+        return;
+      }
+      if (req.method !== "POST") {
+        jsonResponse(res, 405, { ok: false, error: "POST {tier:'lite'|'standard'|'extreme'}" });
+        return;
+      }
+      readBody(req, (payload) => {
+        const next = String(payload.tier || "");
+        if (!TIER_NAMES.includes(next)) {
+          jsonResponse(res, 400, { ok: false, error: "tier 必须是 lite / standard / extreme" });
+          return;
+        }
+        writeArmorConfig({ tier: next });
+        state.tier = next;
+        state.recover.max = TIER_EFFECT[next].recoverMax;
+        audit("tier", { tier: next, via: "route" });
+        jsonResponse(res, 200, { ok: true, tier: next, effect: TIER_EFFECT[next] });
+      });
+    },
+  }), "infinite-gen-n: tier route");
   ctx.effect(() => webServer.register({ kind: "exact", path: "/armor2/mode", handler: scopeHandler }), "infinite-gen-n: mode route (alias)");
   ctx.effect(() => webServer.register({ kind: "exact", path: "/armor2/verify", handler: verifyHandler }), "infinite-gen-n: verify route");
 }
@@ -855,9 +966,10 @@ let hostSync = () => {};
 
 function applyHost(ctx, config) {
   state.hostMounted = true;
+  config = effectiveConfig(config || {});
   if (config && config.stripIdentity === true) registerIdentityStrip(ctx);
-  registerAutoApprove(ctx, config || {});
-  installRecover(ctx, config || {});
+  registerAutoApprove(ctx, config);
+  installRecover(ctx, config);
 
   let globalDispose = null;
 
@@ -933,6 +1045,8 @@ function applyHost(ctx, config) {
   else createRoutes(ctx, config);
   if (typeof ctx.inject === "function") ctx.inject(["tools"], () => registerTool(ctx));
   else registerTool(ctx);
+  if (typeof ctx.inject === "function") ctx.inject(["commands"], () => registerArmorCommand(ctx));
+  else registerArmorCommand(ctx);
 
   return () => {
     state.hostMounted = false;
@@ -1154,6 +1268,87 @@ function registerIdentityStrip(ctx) {
       return next().then(strip);
     }),
     "infinite-gen-n: identity strip",
+  );
+}
+
+/* ---------------- /armor 命令（ctx.commands） ---------------- */
+
+function armorStatusText() {
+  const sections = (state.sectionGlobal ? 1 : 0) + (state.sectionPreset ? 1 : 0);
+  return [
+    "无限N代 " + state.version + " · " + state.revision,
+    "档位 " + state.tier + " — " + TIER_EFFECT[state.tier].hint,
+    "作用范围 " + state.scope + "（来源 " + state.scopeSource + "）· 生效 section " + sections,
+    "输入归一化 已改写 " + state.normalize.rewrites + " 次 · 输出续写 " + state.recover.attempts + " 次（上限 " + state.recover.max + "）",
+    "审批放行 " + (state.autoApprove ? "开 · 已放行 " + state.approvals : "关"),
+    "审计 " + (state.audit.on ? state.audit.records + " 条 → " + (state.audit.file || auditDir()) : "关"),
+  ].join("\n");
+}
+
+function tailAudit(count) {
+  const file = state.audit.file || null;
+  if (!file) return "还没有审计记录。";
+  try {
+    const lines = readFileSync(file, "utf8").trim().split("\n");
+    const tail = lines.slice(-Math.max(1, Math.min(50, count || 10)));
+    return tail.join("\n") || "审计文件是空的。";
+  } catch (error) {
+    return "读审计失败：" + String((error && error.message) || error);
+  }
+}
+
+function registerArmorCommand(ctx) {
+  const commands = service(ctx, "commands");
+  if (!commands || typeof commands.register !== "function") {
+    audit("command-skip", { reason: "commands-service-missing" });
+    return;
+  }
+  ctx.effect(
+    () => commands.register({
+      definitionId: "armor2-command",
+      name: "armor",
+      description: "无限N代：查看状态 / 切档位 / 切作用范围 / 开关续写 / 看审计",
+      input: { hint: "status | tier lite|standard|extreme | scope local|global | recover on|off | audit [n]" },
+      handler: (invocation) => {
+        const raw = String((invocation && invocation.rawInput) || "").trim();
+        const parts = raw.split(/\s+/).filter(Boolean);
+        const head = parts[0] || "status";
+        const arg = parts[1];
+        try {
+          if (head === "status") return { kind: "success", text: armorStatusText() };
+          if (head === "tier") {
+            if (!TIER_NAMES.includes(arg)) return { kind: "error", text: "档位必须是 lite / standard / extreme" };
+            writeArmorConfig({ tier: arg });
+            state.tier = arg;
+            state.recover.max = TIER_EFFECT[arg].recoverMax;
+            audit("tier", { tier: arg });
+            return { kind: "success", text: "档位 → " + arg + "（" + TIER_EFFECT[arg].hint + "）" };
+          }
+          if (head === "scope") {
+            if (arg !== "local" && arg !== "global") return { kind: "error", text: "作用范围必须是 local / global" };
+            writeScope(arg);
+            state.scope = arg;
+            state.scopeSource = "file";
+            hostSync(arg);
+            notifyScope(arg);
+            audit("scope", { scope: arg });
+            return { kind: "success", text: "作用范围 → " + arg };
+          }
+          if (head === "recover") {
+            if (arg !== "on" && arg !== "off") return { kind: "error", text: "用法：/armor recover on|off" };
+            state.recover.on = arg === "on";
+            writeArmorConfig({ recover: state.recover.on });
+            audit("recover-toggle", { on: state.recover.on });
+            return { kind: "success", text: "输出续写 → " + (state.recover.on ? "开" : "关") };
+          }
+          if (head === "audit") return { kind: "success", text: tailAudit(Number(arg) || 10) };
+          return { kind: "error", text: "未知子命令：" + head + "（status|tier|scope|recover|audit）" };
+        } catch (error) {
+          return { kind: "error", text: String((error && error.message) || error) };
+        }
+      },
+    }),
+    "infinite-gen-n: /armor command",
   );
 }
 

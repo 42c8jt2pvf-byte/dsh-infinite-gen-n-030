@@ -1,5 +1,18 @@
 # 更新日志
 
+## v3.1.0 — 2026-12-15 · 档位 + /armor 命令 + 按会话台账
+
+M2 落地：控制面从「只能点面板」变成「命令 + 路由 + 面板」三入口同一份真值。
+
+| 改动 | 内容 |
+| --- | --- |
+| 档位 | `lite` / `standard` / `extreme`，落盘 `<DSH_HOME>`.dsh-armor2.json；档位决定原生续写上限与默认放行：lite 0 次/不放行、standard 1 次、extreme 3 次 + autoApprove |
+| `/armor` 命令 | `ctx.commands.register({name:'armor'})`，子命令 `status` / `tier` / `scope` / `recover on\|off` / `audit [n]`，结果按 `{kind:'success'\|'error', text}` 返回 |
+| 路由 | 新增 `GET/POST /armor2/tier`（面板与脚本共用） |
+| 按会话台账 | `<DSH_HOME>/state/armor2-sessions.json`，续写计数跨重启保留；半小时无动作自动清零，避免长会话吃死配额 |
+| 面板 | 新增「档位」分段控件与概览卡 |
+| 自检 | 31 → 38 项（新增 7 条：命令注册/status/tier 合法与非法/scope 落盘/recover 开关/audit 回读） |
+
 ## v3.0.0 — 2026-12-15 · 输出侧续写（recover）+ 审计 + 插件优先架构定稿
 
 3.0 的分界线：**全部能力落在 DSH 官方插件 seam 上，零改宿主**。M1 已落地。
