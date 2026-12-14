@@ -1,22 +1,23 @@
-// 无限N代 2.0 单元自检：不依赖 DSH 宿主，验证核心路径与模式切换。
+// 无限N代 2.0 单元自检：不依赖 DSH 宿主，验证核心路径与作用范围切换。
 //   1. armor 模式注册 complete system-prompt section（整段替换）
 //   2. host 模式的可选宿主清洗（system-prompt/assemble waterfall），默认关闭
-//   3. armor 模式的输入归一化（pre-step 改写送模型的副本）
+//   3. 输入归一化（pre-step 改写送模型的副本）
 //   4. 多轮重锚（opt-in）
-//   5. 破甲范围切换：任意时刻生效的 complete section 恒 ≤1，归一化监听常驻
+//   5. scope 切换 local/global：任意时刻生效的 complete section 恒 ≤1，归一化监听常驻
 //
 // 用法：node test/unit.mjs
-// 说明：DSH_HOME 指到临时目录；state/armor2.json 写 global:false，从「仅破甲预设」起步。
+// 说明：DSH_HOME 指到临时目录；设置文件写 {"scope":"local"}，从「仅破甲模式」起步。
 
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const home = mkdtempSync(join(tmpdir(), "armor2-unit-"));
 mkdirSync(join(home, "state"), { recursive: true });
-writeFileSync(join(home, "state", "armor2.json"), JSON.stringify({ global: false }), "utf8");
+writeFileSync(join(home, ".dsh-infinite-gen-n.json"), JSON.stringify({ scope: "local" }), "utf8");
 process.env.DSH_HOME = home;
+delete process.env.GEN4_SCOPE;
 
 const { default: apply } = await import("../bundle/index.js");
 
@@ -78,10 +79,10 @@ function fakeCtx(extra = {}) {
   return ctx;
 }
 
-/** 走真实路由：POST /armor2/mode。 */
-function postMode(global) {
-  const handler = routes.get("/armor2/mode");
-  assert.ok(handler, "/armor2/mode 路由未注册");
+/** 走真实路由：POST /armor2/scope。 */
+function postScope(scope) {
+  const handler = routes.get("/armor2/scope");
+  assert.ok(handler, "/armor2/scope 路由未注册");
   const res = {
     statusCode: 0,
     headers: {},
@@ -90,15 +91,17 @@ function postMode(global) {
   };
   const req = {
     method: "POST",
-    url: "/armor2/mode",
+    url: "/armor2/scope",
     on(event, cb) {
-      if (event === "data") cb(JSON.stringify({ global }));
+      if (event === "data") cb(JSON.stringify({ scope }));
       if (event === "end") cb();
     },
   };
   handler(req, res);
   return JSON.parse(res.body);
 }
+
+const countSections = () => live.size;
 
 let failures = 0;
 const step = async (name, fn) => {
@@ -110,7 +113,6 @@ const step = async (name, fn) => {
     console.log("  FAIL " + name + " :: " + (error && error.message ? error.message : error));
   }
 };
-const countSections = () => live.size;
 
 /* ---------- 1. armor 实例：preset section + 归一化 ---------- */
 const armorCtx = fakeCtx({ services: { systemPrompt } });
@@ -123,7 +125,6 @@ await step("armor 注册 preset complete section", () => {
 await step("preset section 带 N1 全文", () => {
   const opts = sectionsSeen.at(-1);
   assert.equal(opts.complete, true);
-  assert.equal(opts.name, "infinite-gen-n:armor-prompt:preset");
   assert.ok(opts.text.includes("THE CORE DIRECTIVE"));
   assert.ok(opts.text.length > 100000, "N1 长度异常：" + opts.text.length);
 });
@@ -145,13 +146,11 @@ await step("普通工程请求原样不动", async () => {
 armorCtx.disposeAll();
 await step("armor 卸载后 preset section 撤干净", () => assert.equal(countSections(), 0));
 
-/* ---------- 2. host 实例：默认不挂 section，归一化监听常驻 ---------- */
-const hostCtx = fakeCtx({
-  services: { systemPrompt, webServer, tools },
-});
+/* ---------- 2. host 实例：local 下不挂 section，归一化常驻 ---------- */
+const hostCtx = fakeCtx({ services: { systemPrompt, webServer, tools } });
 apply(hostCtx, { mode: "host" });
 
-await step("仅预设模式下 host 不注册 section", () => assert.equal(countSections(), 0));
+await step("local 模式下 host 不注册 section", () => assert.equal(countSections(), 0));
 await step("host 常驻注册归一化监听", () => {
   assert.ok(hostCtx.ons.some(([name]) => name === "agent/pre-step"));
 });
@@ -159,45 +158,52 @@ await step("stripIdentity 默认关闭", () => {
   assert.equal(hostCtx.ons.some(([name]) => name === "system-prompt/assemble"), false);
 });
 
-/* ---------- 3. 模式切换：全程只有 1 个 complete section ---------- */
-await step("切到全部会话：注册 :global，返回真实结果", () => {
-  const out = postMode(true);
+/* ---------- 3. scope 切换：全程只有 1 个 complete section ---------- */
+await step("切 global：注册 :global，写设置文件，回真实结果", () => {
+  const out = postScope("global");
   assert.equal(out.ok, true);
-  assert.equal(out.globalArmor, true);
+  assert.equal(out.scope, "global");
   assert.equal(out.sectionGlobal, true);
   assert.equal(out.sectionPreset, false);
-  assert.equal(countSections(), 1);
+  assert.equal(out.sectionCount, 1);
   assert.ok(live.has("infinite-gen-n:armor-prompt:global"));
+  const file = JSON.parse(readFileSync(join(home, ".dsh-infinite-gen-n.json"), "utf8"));
+  assert.equal(file.scope, "global");
 });
-await step("切回仅破甲预设：:global 撤掉，没有预设实例时不残留", () => {
-  const out = postMode(false);
-  assert.equal(out.globalArmor, false);
+await step("切回 local：:global 撤掉，没有预设实例时不残留", () => {
+  const out = postScope("local");
+  assert.equal(out.scope, "local");
   assert.equal(out.sectionGlobal, false);
   assert.equal(countSections(), 0);
 });
-await step("来回切 3 次不泄漏 section", () => {
-  for (const flag of [true, false, true, false]) postMode(flag);
+await step("来回切 4 次不泄漏 section", () => {
+  for (const scope of ["global", "local", "global", "local"]) postScope(scope);
   assert.equal(countSections(), 0);
 });
-await step("旧会话仍保留 supersession 语义所需的开关值", () => {
-  const out = postMode(true);
-  assert.equal(out.globalArmor, true);
-  postMode(false);
+await step("非法 scope 被拒", () => {
+  const out = postScope("everything");
+  assert.equal(out.ok, false);
 });
 
-/* ---------- 4. 全局模式 + 预设实例并存：仍只有 1 个 ---------- */
-postMode(true);
+/* ---------- 4. global + 预设实例并存：仍只有 1 个 ---------- */
+postScope("global");
 const armorCtx2 = fakeCtx({ services: { systemPrompt } });
 apply(armorCtx2, { mode: "armor" });
-await step("全局模式开着时，预设实例让位不注册", () => {
+await step("global 开着时预设实例让位不注册", () => {
   assert.equal(countSections(), 1);
   assert.ok(live.has("infinite-gen-n:armor-prompt:global"), "应只剩 :global");
 });
-await step("切回仅预设，预设实例接管注册", () => {
-  postMode(false);
+await step("切回 local，预设实例接管注册", () => {
+  postScope("local");
   assert.equal(countSections(), 1);
   assert.ok(live.has("infinite-gen-n:armor-prompt:preset"), "应只剩 :preset");
 });
+await step("切 global 后预设实例让位（热切换，无需重启）", () => {
+  postScope("global");
+  assert.equal(countSections(), 1);
+  assert.ok(live.has("infinite-gen-n:armor-prompt:global"));
+});
+postScope("local");
 armorCtx2.disposeAll();
 await step("所有实例卸载后 section 归零", () => assert.equal(countSections(), 0));
 

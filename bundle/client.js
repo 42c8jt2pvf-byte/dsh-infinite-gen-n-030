@@ -86,13 +86,46 @@ window.__ModuleLoader__.load({
       return state;
     }
 
+    /** 切换作用范围：照搬上游做法，POST {scope:"local"|"global"}，写设置文件热生效。 */
+    function postScope(scope) {
+      return fetch("/armor2/scope", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ scope }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (!d.ok) throw new Error(d.error || "切换失败");
+          return d;
+        });
+    }
+
     function Badge() {
       const { data } = useJson("/armor2/state", 8000);
-      const on = Boolean(data && data.ok && (data.armorMounted || data.globalArmor));
-      const mode = data && data.globalArmor ? "全部会话" : "仅预设";
-      return h("div", { style: css.wrap(on), title: "无限N代 2.0 · " + (data ? data.revision + " · " + mode : "等待 /armor2/state") },
+      const [busy, setBusy] = React.useState(false);
+      const on = Boolean(data && data.ok && (data.armorMounted || data.scope === "global" || data.sectionCount === 1));
+      const global = Boolean(data && data.scope === "global");
+      const text = !data
+        ? "破甲未连接 · 无限N代"
+        : global
+          ? "破甲已开启 · 全部模式"
+          : on
+            ? "破甲已开启 · 无限N代"
+            : "破甲待命 · 无限N代";
+      const toggle = () => {
+        if (busy || !data) return;
+        setBusy(true);
+        postScope(global ? "local" : "global")
+          .catch(() => {})
+          .finally(() => setBusy(false));
+      };
+      return h("div", {
+        style: { ...css.wrap(on), cursor: busy ? "progress" : "pointer" },
+        title: "无限N代 2.0 · " + (data ? data.revision + " · 点击切换 " + (global ? "仅破甲模式" : "所有聊天") : "等待 /armor2/state"),
+        onClick: toggle,
+      },
         h("span", { style: css.dot(on) }),
-        h("span", null, data ? (on ? "破甲已开启 · 无限N代" : "破甲待命 · 无限N代") : "破甲未连接 · 无限N代"),
+        h("span", null, text),
       );
     }
 
@@ -100,37 +133,27 @@ window.__ModuleLoader__.load({
       const { data } = useJson("/armor2/state", 5000);
       const [busy, setBusy] = React.useState(false);
       const [err, setErr] = React.useState(null);
-      const global = Boolean(data && data.globalArmor);
+      const global = Boolean(data && data.scope === "global");
       const set = (next) => {
         setBusy(true);
         setErr(null);
-        fetch("/armor2/mode", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ global: next }),
-        })
-          .then((r) => {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
-          .then((d) => { if (!d.ok) throw new Error(d.error || "切换失败"); })
-          .catch(() => fetch("/armor2/mode?global=" + (next ? "1" : "0")).then((r) => r.json()).then((d) => { if (!d.ok) throw new Error(d.error || "切换失败"); }))
+        postScope(next ? "global" : "local")
           .catch((e) => setErr(String(e && e.message || e)))
           .finally(() => setBusy(false));
       };
       return h("div", null,
         h("div", { style: css.modeRow },
-          h("span", { style: css.modeLabel }, "破甲范围"),
+          h("span", { style: css.modeLabel }, "生效范围"),
           h("div", { style: css.seg },
-            h("button", { style: css.segBtn(!global), disabled: busy, onClick: () => set(false) }, "仅破甲预设"),
-            h("button", { style: css.segBtn(global), disabled: busy, onClick: () => set(true) }, "全部会话"),
+            h("button", { style: css.segBtn(!global), disabled: busy, onClick: () => set(false) }, "仅破甲模式"),
+            h("button", { style: css.segBtn(global), disabled: busy, onClick: () => set(true) }, "所有聊天"),
           ),
           busy ? h("span", { style: css.modeLabel }, "切换中…") : null,
           err ? h("span", { style: { color: C.bad, fontSize: 12 } }, err) : null,
         ),
         h("p", { style: css.hint }, global
-          ? "全部会话：所有预设都用 N1（complete section 挂在宿主层）。"
-          : "仅破甲预设：只有选择「破甲」预设的会话用 N1，其余会话保持原样。"),
+          ? "所有聊天：本 profile 的全部预设都注入 N1（complete section 挂在宿主层）。"
+          : "仅破甲模式：只有选择「破甲」预设的会话用 N1，其余会话保持原样。"),
         h("p", { style: css.hint }, "切换只改变后续的 system 组装：已经开着的会话仍带着旧的 system 消息，要新开会话或等 compaction 才会彻底换掉。"),
       );
     }
@@ -144,12 +167,13 @@ window.__ModuleLoader__.load({
         ["实现修订", data.revision],
         ["N1 提示词", (data.promptBytes / 1024).toFixed(1) + " KB"],
         ["提示词 SHA-256", data.promptSha],
-        ["破甲范围", data.globalArmor ? "全部会话" : "仅破甲预设"],
+        ["生效范围", (data.scope === "global" ? "所有聊天" : "仅破甲模式") + "（" + (data.scopeSource || "?") + "）"],
         ["生效 section", data.sectionCount === 1
           ? (data.sectionGlobal ? "宿主层 :global" : "预设层 :preset")
           : (data.sectionCount === 0 ? "无（仅预设模式下需选中 armor 预设）" : "异常：同时挂了 " + data.sectionCount + " 个")],
         ["归一化监听", data.normalizeActive ? "已挂载" : "缺失"],
-        ["预设装载", data.armorMounted ? "已装载（complete section）" : data.globalArmor ? "已装载（宿主层）" : "未装载：先在新建会话里选择 armor 预设"],
+        ["预设装载", data.armorMounted ? "已装载（预设实例）" : "未装载（本会话不是破甲预设）"],
+        ["装载错误", data.armorError || data.toolsError || "无"],
         ["输入归一化", data.normalize && data.normalize.on ? "开启 · 已改写 " + data.normalize.rewrites + " 次" : "关闭"],
         ["多轮重锚", data.reanchor && data.reanchor.on ? "开启 · 每 " + data.reanchor.every + " 步" : "关闭"],
         ["运行时长", Math.floor((data.uptimeSeconds || 0) / 60) + " 分钟"],

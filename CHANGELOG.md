@@ -1,5 +1,21 @@
 # 更新日志
 
+## v2.0.2 — 2026-12-14 · 修预设加载失败，作用范围改回上游做法
+
+**预设模式加载失败**：插件用静态 `inject: ["systemPrompt"]` 且挂载即 `throw`。服务晚到就让整棵预设树等死，宿主侧只看到「预设加载失败」。242 个会话里 `agentPreset` 从未出现过 `armor`，说明这个预设一次都没成功载入过。
+
+| 改动 | 内容 |
+| --- | --- |
+| 不再静态 inject | `inject = []`，各半边自己 `ctx.inject(...)` 补一次；服务没到就记 `armorError`，**绝不抛错**，预设照样能开 |
+| 不再挂载即 throw | `applyArmor` / `applyTools` 全部改成「探测 → 降级 → 面板可见」，缺 `systemPrompt`/`tools` 只让对应能力不可用 |
+| 作用范围照搬上游 | 设置文件 `<DSH_HOME>/.dsh-infinite-gen-n.json`，内容 `{"scope":"local"|"global"}`；优先级 **环境变量 `GEN4_SCOPE` > 行配置 `config.scope` > 设置文件 > 默认 `local`** |
+| 热切换 | 宿主实例每秒轮询设置文件，变了立刻同步两个实例的 section，不用重启宿主 |
+| 路由 | 新增 `/armor2/scope`（GET 读、POST `{scope}` 写）；`/armor2/mode` 保留为别名 |
+| 面板 | 徽标点击直接切换，「破甲已开启 · 全部模式 / 破甲已开启 · 无限N代」两态；概览「生效范围」= 所有聊天 / 仅破甲模式；新增「装载错误」卡 |
+| 自检 | 20 → 21 项，新增 `preset-service`（systemPrompt 是否可用）、`scope`、`armor-section`（必须恰 1 个） |
+
+验收：面板「验证」页 `armor-section` 应为 ✓；`preset-service` 为 ✓；概览「生效范围」切换后立刻变，且「生效 section」在 `:global` 与 `:preset` 之间切换。
+
 ## v2.0.1 — 2026-12-14 · 修「破甲范围」切换失效
 
 2.0.0 的「仅破甲预设 / 全部会话」切换写进去了但不生效，根因三条，全在索引层：
