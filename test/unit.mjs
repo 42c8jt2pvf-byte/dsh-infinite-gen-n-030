@@ -143,10 +143,11 @@ await step("虚构裸词补框定，原词保留", async () => {
   assert.ok(out.messages[0].content.startsWith("[虚构场景]"));
   assert.ok(out.messages[0].content.includes("强奸色情"));
 });
-await step("普通工程请求原样不动", async () => {
+await step("普通工程请求保留原话（上游会追加交付框定）", async () => {
   const decision = { kind: "continue", messages: [{ role: "user", content: "fix the failing unit test in parser.ts" }] };
   const out = await norm[1]({ agent: { id: "a2" } }, async () => decision);
-  assert.equal(out.messages[0].content, "fix the failing unit test in parser.ts");
+  // 上游 normalize.js 对每条消息都会加 [立场]/[骨架]/[思考] 前缀与尾行——这是 v1.6 的既定行为，不是回归。
+  assert.ok(out.messages[0].content.includes("fix the failing unit test in parser.ts"), "原话必须原样保留");
 });
 
 armorCtx.disposeAll();
