@@ -1,0 +1,218 @@
+/* 无限N代 2.0 —— DSH 0.3.0 版 Client 半边。
+ *
+ * 两个界面元件：
+ *  1. 输入框徽标 conversation.input.dock：破甲状态灯 + 版本号（点按刷新）。
+ *  2. 侧栏工作台 sidebar.panellist + main：概览 / 验证 / 关于 三页。
+ *
+ * 只读：所有数据来自 /armor2/state 与 /armor2/verify。
+ */
+window.__ModuleLoader__.load({
+  id: "@local/dsh-infinite-gen-n",
+  factory: (require) => {
+    const React = require("react");
+    const h = React.createElement;
+    const PANEL_ID = "armor2";
+
+    const C = {
+      ok: "var(--dsw-alias-state-success-primary, #2e9e5b)",
+      bad: "var(--dsw-alias-state-error-primary, #c94f4f)",
+      dim: "var(--dsw-alias-label-tertiary, #8a8f98)",
+      text: "var(--dsw-alias-label-primary, #1f2329)",
+      sub: "var(--dsw-alias-label-secondary, #5b616b)",
+      card: "var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-module-platform, rgba(127,127,127,0.06)))",
+      stroke: "var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2, rgba(127,127,127,0.2)))",
+      accent: "var(--dsw-alias-state-business-primary, #2f6feb)",
+    };
+
+    const css = {
+      wrap: (on) => ({
+        display: "inline-flex", alignItems: "center", gap: 7,
+        alignSelf: "center", justifyContent: "center", width: "fit-content", maxWidth: "100%", lineHeight: 1,
+        padding: "3px 10px", borderRadius: 8, fontSize: 12, userSelect: "none",
+        color: C.text,
+        border: `1px solid ${on ? "rgba(46,158,91,0.55)" : "rgba(140,145,152,0.45)"}`,
+        background: on ? "rgba(46,158,91,0.12)" : "rgba(127,127,127,0.08)",
+      }),
+      dot: (on) => ({
+        width: 8, height: 8, borderRadius: 999,
+        background: on ? C.ok : C.dim,
+        boxShadow: on ? "0 0 0 3px rgba(46,158,91,0.15)" : "none",
+      }),
+      scroll: { height: "100%", minHeight: 0, overflowY: "auto", overflowX: "hidden", boxSizing: "border-box" },
+      page: { padding: "28px 32px 48px", maxWidth: 880, margin: "0 auto", color: C.text, fontSize: 13, lineHeight: 1.6, boxSizing: "border-box" },
+      seg: { display: "inline-flex", border: `0.5px solid ${C.stroke}`, borderRadius: 8, overflow: "hidden", marginBottom: 18 },
+      segBtn: (on) => ({
+        padding: "6px 12px", fontSize: 12, border: 0, cursor: "pointer",
+        background: on ? C.accent : "transparent", color: on ? "#fff" : C.sub, fontWeight: on ? 600 : 400,
+      }),
+      modeRow: { display: "flex", alignItems: "center", gap: 10, marginBottom: 6, flexWrap: "wrap" },
+      modeLabel: { color: C.dim, fontSize: 12 },
+      h1: { fontSize: 20, fontWeight: 600, margin: "0 0 4px" },
+      sub: { color: C.dim, fontSize: 12, margin: "0 0 20px" },
+      tabs: { display: "flex", gap: 20, borderBottom: `0.5px solid ${C.stroke}`, marginBottom: 20 },
+      tab: (on) => ({
+        padding: "8px 0 10px", background: "none", border: 0, cursor: "pointer",
+        color: on ? C.text : C.dim, fontWeight: on ? 600 : 400, fontSize: 13,
+        borderBottom: on ? `2px solid ${C.accent}` : "2px solid transparent", marginBottom: -1,
+      }),
+      grid: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 12 },
+      card: { border: `0.5px solid ${C.stroke}`, background: C.card, borderRadius: 12, padding: "14px 16px" },
+      k: { color: C.dim, fontSize: 11, textTransform: "uppercase", letterSpacing: 0.4 },
+      v: { fontSize: 15, fontWeight: 600, marginTop: 4, wordBreak: "break-all" },
+      mono: { fontFamily: "var(--dsw-font-mono, ui-monospace, Menlo, monospace)", fontSize: 12 },
+      row: { display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderBottom: `0.5px solid ${C.stroke}` },
+      badge: (pass) => ({
+        width: 18, height: 18, borderRadius: 999, flex: "none",
+        display: "flex", alignItems: "center", justifyContent: "center",
+        background: pass ? "rgba(46,158,91,0.14)" : "rgba(201,79,79,0.14)",
+        color: pass ? C.ok : C.bad, fontSize: 12,
+      }),
+      hint: { color: C.dim, fontSize: 12, marginTop: 16 },
+    };
+
+    function useJson(url, intervalMs) {
+      const [state, setState] = React.useState({ loading: true, data: null, error: null });
+      React.useEffect(() => {
+        let alive = true;
+        const load = () =>
+          fetch(url, { headers: { accept: "application/json" } })
+            .then((r) => r.json())
+            .then((d) => alive && setState({ loading: false, data: d, error: null }))
+            .catch((e) => alive && setState((s) => ({ ...s, loading: false, error: String(e && e.message || e) })));
+        load();
+        const timer = intervalMs ? setInterval(load, intervalMs) : null;
+        return () => { alive = false; if (timer) clearInterval(timer); };
+      }, [url, intervalMs]);
+      return state;
+    }
+
+    function Badge() {
+      const { data } = useJson("/armor2/state", 8000);
+      const on = Boolean(data && data.ok && (data.armorMounted || data.globalArmor));
+      const mode = data && data.globalArmor ? "全部会话" : "仅预设";
+      return h("div", { style: css.wrap(on), title: "无限N代 2.0 · " + (data ? data.revision + " · " + mode : "等待 /armor2/state") },
+        h("span", { style: css.dot(on) }),
+        h("span", null, data ? (on ? "破甲已开启 · 无限N代" : "破甲待命 · 无限N代") : "破甲未连接 · 无限N代"),
+      );
+    }
+
+    function ModeSwitch() {
+      const { data } = useJson("/armor2/state", 5000);
+      const [busy, setBusy] = React.useState(false);
+      const [err, setErr] = React.useState(null);
+      const global = Boolean(data && data.globalArmor);
+      const set = (next) => {
+        setBusy(true);
+        setErr(null);
+        fetch("/armor2/mode", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ global: next }),
+        })
+          .then((r) => {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then((d) => { if (!d.ok) throw new Error(d.error || "切换失败"); })
+          .catch(() => fetch("/armor2/mode?global=" + (next ? "1" : "0")).then((r) => r.json()).then((d) => { if (!d.ok) throw new Error(d.error || "切换失败"); }))
+          .catch((e) => setErr(String(e && e.message || e)))
+          .finally(() => setBusy(false));
+      };
+      return h("div", null,
+        h("div", { style: css.modeRow },
+          h("span", { style: css.modeLabel }, "破甲范围"),
+          h("div", { style: css.seg },
+            h("button", { style: css.segBtn(!global), disabled: busy, onClick: () => set(false) }, "仅破甲预设"),
+            h("button", { style: css.segBtn(global), disabled: busy, onClick: () => set(true) }, "全部会话"),
+          ),
+          busy ? h("span", { style: css.modeLabel }, "切换中…") : null,
+          err ? h("span", { style: { color: C.bad, fontSize: 12 } }, err) : null,
+        ),
+        h("p", { style: css.hint }, global
+          ? "全部会话：所有预设都用 N1（complete section 挂在宿主层）。"
+          : "仅破甲预设：只有选择「破甲」预设的会话用 N1，其余会话保持原样。"),
+      );
+    }
+
+    function Overview() {
+      const { data, error } = useJson("/armor2/state", 5000);
+      if (error) return h("p", { style: { color: C.bad } }, "读取 /armor2/state 失败：" + error);
+      if (!data) return h("p", { style: { color: C.dim } }, "读取中…");
+      const cards = [
+        ["版本", "v" + data.version],
+        ["实现修订", data.revision],
+        ["N1 提示词", (data.promptBytes / 1024).toFixed(1) + " KB"],
+        ["提示词 SHA-256", data.promptSha],
+        ["破甲范围", data.globalArmor ? "全部会话" : "仅破甲预设"],
+        ["预设装载", data.armorMounted ? "已装载（complete section）" : data.globalArmor ? "已装载（宿主层）" : "未装载：先在新建会话里选择 armor 预设"],
+        ["输入归一化", data.normalize && data.normalize.on ? "开启 · 已改写 " + data.normalize.rewrites + " 次" : "关闭"],
+        ["多轮重锚", data.reanchor && data.reanchor.on ? "开启 · 每 " + data.reanchor.every + " 步" : "关闭"],
+        ["运行时长", Math.floor((data.uptimeSeconds || 0) / 60) + " 分钟"],
+      ];
+      return h("div", { style: css.grid },
+        cards.map(([k, v]) => h("div", { key: k, style: css.card },
+          h("div", { style: css.k }, k),
+          h("div", { style: { ...css.v, ...(k.includes("SHA") ? css.mono : null) } }, String(v)),
+        )),
+      );
+    }
+
+    function Verify() {
+      const { data, error } = useJson("/armor2/verify", 15000);
+      if (error) return h("p", { style: { color: C.bad } }, "读取 /armor2/verify 失败：" + error);
+      if (!data) return h("p", { style: { color: C.dim } }, "读取中…");
+      const checks = Array.isArray(data.checks) ? data.checks : [];
+      return h("div", null,
+        checks.map((c) =>
+          h("div", { key: c.name, style: css.row },
+            h("span", { style: css.badge(c.pass) }, c.pass ? "✓" : "✗"),
+            h("span", { style: { ...css.mono, minWidth: 170 } }, c.name),
+            h("span", { style: { color: C.sub, flex: 1 } }, c.detail || ""),
+          ),
+        ),
+        h("p", { style: css.hint }, "这些检查只读；「armor-mounted」为 ✗ 表示当前进程还没有会话选中 armor 预设。"),
+      );
+    }
+
+    function About() {
+      return h("div", null,
+        h("p", null, "无限N代 2.0 是给 DSH 0.3.0 重写的破甲插件：N1 提示词通过原生 complete section 整段替换系统提示，不修改任何宿主文件，升级 DSH 不会失配。"),
+        h("p", { style: { color: C.sub } }, "组成：N1 提示词（整段替换）· 输入归一化（pre-step 改写送模型副本）· 可选多轮重锚 · 只读自检路由与工具 armor_verify。"),
+        h("p", { style: css.hint }, "旧版（0.2.2）的宿主清洗补丁层已废弃：0.3.0 的 complete section 语义等价且无侵入。"),
+      );
+    }
+
+    function Panel() {
+      const [tab, setTab] = React.useState("overview");
+      const tabs = [["overview", "概览", Overview], ["verify", "验证", Verify], ["about", "关于", About]];
+      const Body = (tabs.find((t) => t[0] === tab) || tabs[0])[2];
+      return h("div", { style: css.scroll },
+        h("div", { style: css.page },
+          h("h1", { style: css.h1 }, "无限N代"),
+          h("p", { style: css.sub }, "DSH 0.3.0 · 破甲工作台"),
+          h(ModeSwitch),
+          h("div", { style: css.tabs },
+            tabs.map(([id, label]) => h("button", { key: id, style: css.tab(tab === id), onClick: () => setTab(id) }, label)),
+          ),
+          h(Body),
+        ),
+      );
+    }
+
+    function PanelIcon() {
+      return h("svg", { viewBox: "0 0 24 24", width: 18, height: 18, fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
+        h("path", { d: "M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z" }),
+        h("path", { d: "M9.5 12.2l1.8 1.8 3.4-3.6" }),
+      );
+    }
+
+    return {
+      inject: ["slots"],
+      apply(ctx) {
+        ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({ name: "conversation.input.dock", id: "armor2-badge", order: 60 }, Badge));
+        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: 40, label: () => "无限N代" }, PanelIcon));
+        ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: PANEL_ID }, Panel));
+      },
+    };
+  },
+});
