@@ -148,7 +148,21 @@ tools/
 - `verify` 里 `reanchor` / `armor-mode` / `host-patch-layer` 是恒真项（展示用），不是实测探针。
 - N1 每次请求都全量发送（约 136 KB 上下文）。省 token 就切回「仅破甲预设」，别开全部会话。
 
-## 7. 许可与署名
+## 7. 更新
+
+```powershell
+git pull
+node install\install-armor2.mjs --app "<DSH 安装目录>" --profile desktop
+# 重启 DSH
+```
+
+用 `--link` 装过的直接 `git pull` 后重启即可；没装 git 就下载 [Releases](https://github.com/42c8jt2pvf-byte/dsh-infinite-gen-n-030/releases) 的 zip 解压覆盖再跑同一条安装命令。
+
+更新后 `/armor2/state` 里 `buildId` 应该变了、`promptSha` 仍是 `2c98f11c…`；`buildId` 没变就是装的旧包。
+
+每一版改了什么见 [CHANGELOG.md](./CHANGELOG.md)。
+
+## 8. 许可与署名
 
 **非商业**。本移植版沿用上游 `Minglink/dsh-infinite-gen-n` 的许可条款，逐字保留在 [LICENSE](./LICENSE)；`prompts/N1.md` 与 `normalize.js` 为上游原件，未改动。署名、改动范围、文件对应关系见 [CREDITS.md](./CREDITS.md)。
 

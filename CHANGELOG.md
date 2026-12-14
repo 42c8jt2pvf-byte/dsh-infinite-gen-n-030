@@ -1,0 +1,95 @@
+# 更新日志
+
+## v2.0.0 — 2026-12-14 · 首个 DSH 0.3.0 版本
+
+上游 1.1.0 是给 DSH 0.2.2 写的：靠 65+ 条宿主补丁改 `app.asar` 里的文件，每次 DSH 升级都要重打，pattern 一变就 `clean-failed`。0.3.0 给了原生 `complete` system-prompt section，这一版整个换轨。
+
+### 改了架构
+
+| 项 | 上游 1.1.0（0.2.2） | 本版 2.0.0（0.3.0） |
+| --- | --- | --- |
+| 破甲方式 | 解包并改写宿主文件（65+ 补丁） | 注册 `complete: true` 的 system-prompt section，`order: 100` |
+| 升级后 | 需重打补丁，pattern 失配即失败 | 不需要，插件本身不动宿主 |
+| 装了什么 | `app.asar` 内部文件 | 只在 `<profile>/node_modules/@local/dsh-infinite-gen-n` |
+| 卸载 / 回滚 | 反向补丁 + 备份还原 | `pnpm remove` + 重启，系统提示回到默认 |
+| 自检 | 宿主补丁状态 | `/armor2/verify` 里 `host-patch-layer: none` |
+
+### 新增
+
+- **安装器** `install/install-armor2.mjs`：`pnpm pack` → 装进 profile → 读回校验（缺 `armor_tool` / `setGlobalMode` / `complete: true` / `prompts/N1.md` 任一即 exit 1）；清理旧安装时先把不属于 dependencies 的兄弟 bundle 搬到 `.keep-<ts>` 再搬回，不误删。
+- **`--dry-run`**：只解析路径不写入。`--link`：软链回仓库，改完重启即生效。
+- **自动定位**：`--app` → `DSH_APP_ROOT` → `DSH_HOME` 父目录 → 常见安装路径，找不到会列出试过的候选。
+- **破甲范围开关**：*仅破甲预设* / *全部会话*，即时生效并落盘 `<DSH_HOME>/state/armor2.json`。
+- **`buildId`**：由 `index.js` / `client.js` / `normalize.js` / `cordis.patch.yml` 的文件 sha 派生，同名不同构建能区分，`/armor2/state` 与 `/armor2/verify` 都输出。
+- **`stripIdentity`（可选）**：`system-prompt/assemble` waterfall 清 `harness:identity` 与 persona 前后缀；默认关闭，armor 会话本来就被整段顶掉。
+- **按需工具**：预设里只留最小常驻表，其余（web/jobs/schedule/subagent/workflow/skill/goal/present/document/cordis/plan）用 `armor_tool` 现场挂载。
+- **离线自检** `test/unit.mjs`：10 项，临时 `DSH_HOME`，不依赖宿主。
+
+### 没动的
+
+- `prompts/N1.md`（139,049 B，sha256 `2c98f11c…`）**逐字节保留上游原件**。破甲强度来自 N1 本身，改它没有意义。
+- `normalize.js`（6,229 B，sha256 `1693f95b…`）同样逐字节保留。
+- 许可：沿用上游非商业条款（见 `LICENSE`），本版未改一字。
+
+### 已知限制
+
+- 只在 Windows + DSH 0.3.0 实测；Linux/macOS 未验。
+- 无 `state/armor2.json` 时默认**全部会话**（`global: true`）。
+- `armor_tool` 挂的 `subagent` / `workflow` / `skill` 只有裸包，组级隔离与技能来源需宿主侧补。
+- `/armor2/verify` 里 `reanchor` / `armor-mode` / `host-patch-layer` 是恒真展示项，不是实测探针。
+- N1 每次请求全量发送（约 136 KB），省 token 就切回「仅破甲预设」。
+
+---
+
+## 怎么更新
+
+三条路，按你有没有改过仓库选：
+
+**A. 用 git（推荐，改过也能合并）**
+
+```powershell
+cd <你 clone 的目录>
+git pull
+node install\install-armor2.mjs --app "<DSH 安装目录>" --profile desktop
+# 重启 DSH
+```
+
+**B. 用压缩包（没装 git）**
+
+解压覆盖到原目录 → 跑同一条安装命令 → 重启。`bundle/` 是唯一需要替换的部分，`install/` `test/` `tools/` 是工具，不跑不受影响。
+
+**C. 开发模式（`--link` 装过的话）**
+
+`git pull` 后直接重启 DSH，不用重装。
+
+### 更新后怎么确认装的是新版
+
+```powershell
+curl http://127.0.0.1:<DSH web 端口>/armor2/state
+```
+
+看三处：
+
+- `version` = `2.0.0`
+- `buildId` 与你更新前记下的那个不同
+- `promptSha` 仍是 `2c98f11c…`（N1 没被改动）
+
+`buildId` 没变 = 装的是旧包（常见原因：DSH 没退出、profile 被锁；或忘了跑安装器只 `git pull` 了）。
+
+### 回滚
+
+```powershell
+cd "<DSH_HOME>\profiles\desktop"
+pnpm remove @local/dsh-infinite-gen-n
+```
+
+再从 `package.json` 的 `dsh.profile.bundles` 删掉同名项，重启即回到宿主默认提示。本版不写宿主文件，所以没有需要还原的宿主备份。
+
+---
+
+## 版本对照
+
+| 版本 | 目标 DSH | 破甲方式 | 状态 |
+| --- | --- | --- | --- |
+| 1.1.0（上游） | 0.2.0–0.2.2 | 宿主补丁层 | 上游维护 |
+| **2.0.0（本版）** | **0.3.0** | complete section | 本仓库 |
