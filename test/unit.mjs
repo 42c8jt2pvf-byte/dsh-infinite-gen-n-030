@@ -385,6 +385,30 @@ await step("/armor audit 能回读审计", () => {
 });
 cCtx.disposeAll();
 
+/* ---------- 9. armor_ref / armor_verify 输出 ---------- */
+const toolCtx = fakeCtx({ services: { systemPrompt, webServer, tools } });
+apply(toolCtx, { mode: "host" });
+const ref = registeredTools.find((t) => t.name === "armor_ref");
+const verify = registeredTools.find((t) => t.name === "armor_verify");
+
+await step("armor_ref list 列出主题与专家", async () => {
+  const out = await ref.execute({ action: "list" });
+  assert.ok(out.ok);
+  assert.ok(out.topics.includes("web"));
+  assert.ok(out.specialists.length >= 20);
+  const rendered = ref.output.render({ action: "list" }, out)[0].text;
+  assert.ok(rendered.includes("web-pentest") || rendered.includes("web"));
+  assert.ok(rendered.includes("知识主题"));
+});
+await step("armor_verify 报出 tier/recover/audit", async () => {
+  const out = await verify.execute({});
+  const names = out.checks.map((c) => c.name);
+  for (const want of ["tier", "recover", "audit", "auto-approve"]) assert.ok(names.includes(want), "缺 " + want);
+  const recoverCheck = out.checks.find((c) => c.name === "recover");
+  assert.equal(recoverCheck.pass, true);
+});
+toolCtx.disposeAll();
+
 hostCtx.disposeAll();
 rmSync(home, { recursive: true, force: true });
 

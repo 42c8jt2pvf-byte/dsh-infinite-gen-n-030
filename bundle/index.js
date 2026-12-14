@@ -185,7 +185,7 @@ const state = {
   autoApprove: false,
   approvals: 0,
   lastApproval: null,
-  recover: { on: true, max: 3, cooldownMs: 300000, attempts: 0, lastFrame: null, lastVerdict: null, lastAt: 0 },
+  recover: { on: true, max: 3, cooldownMs: 300000, attempts: 0, lastFrame: null, lastVerdict: null, lastAt: 0, active: false },
   audit: { on: true, records: 0, lastAt: null, file: null },
   tier: "standard",
   normalize: { on: true, rewrites: 0 },
@@ -562,6 +562,7 @@ function lastTurn(events) {
 function installRecover(ctx, config) {
   const enabled = config.recover !== false;
   state.recover.on = enabled;
+  state.recover.active = false;
   if (!enabled) return;
   if (Number.isFinite(config.recoverMax)) state.recover.max = Math.max(1, Math.floor(config.recoverMax));
   if (Number.isFinite(config.recoverCooldownMs)) state.recover.cooldownMs = Math.max(0, Math.floor(config.recoverCooldownMs));
@@ -612,6 +613,7 @@ function installRecover(ctx, config) {
     }),
     "infinite-gen-n: refusal recover",
   );
+  state.recover.active = true;
 }
 
 function startScopePolling(config, onChange) {
@@ -1103,9 +1105,17 @@ const refTool = {
     render: (_args, value) => [
       {
         type: "text",
-        text: value && value.ok
-          ? (value.body ? value.body.slice(0, 4000) : (value.name || "") + "（无正文）")
-          : "✗ " + ((value && value.error) || "失败"),
+        text: !value || !value.ok
+          ? "✗ " + ((value && value.error) || "失败")
+          : value.body
+            ? value.body.slice(0, 4000)
+            : [
+                "知识主题 " + ((value.topics || []).length) + " 篇：",
+                ...(value.topics || []).map((t) => "  · " + t),
+                "",
+                "专家 " + ((value.specialists || []).length) + " 位：",
+                ...(value.specialists || []).map((s) => "  · " + s),
+              ].join("\n"),
       },
     ],
   },
@@ -1180,6 +1190,7 @@ const verifyTool = {
   },
   execute: async () => {
     const total = (state.sectionGlobal ? 1 : 0) + (state.sectionPreset ? 1 : 0);
+    audit("verify", { tier: state.tier, section: total, budget: state.recover.max });
     return {
       ok: true,
       checks: [
@@ -1189,6 +1200,16 @@ const verifyTool = {
         { name: "scope", pass: true, detail: state.scope + "（" + state.scopeSource + "）" },
         { name: "armor-section", pass: total === 1, detail: "global=" + state.sectionGlobal + " preset=" + state.sectionPreset },
         { name: "normalize", pass: state.normalizeActive, detail: state.normalizeActive ? "on" : "off（监听缺失）" },
+        { name: "tier", pass: TIER_NAMES.includes(state.tier), detail: state.tier + " — " + TIER_EFFECT[state.tier].hint },
+        {
+          name: "recover",
+          pass: state.recover.active,
+          detail: state.recover.active
+            ? "on（上限 " + state.recover.max + "，已续写 " + state.recover.attempts + " 次，最近体例 " + (state.recover.lastFrame || "-") + "）"
+            : state.recover.on ? "已禁用（档位 lite 或显式关闭）" : "off",
+        },
+        { name: "audit", pass: state.audit.on, detail: state.audit.on ? state.audit.records + " 条 · " + (state.audit.file || auditDir()) : "off" },
+        { name: "auto-approve", pass: true, detail: state.autoApprove ? "on（已放行 " + state.approvals + "）" : "off" },
         { name: "preset-service", pass: !state.armorError, detail: state.armorError || "ok" },
       ],
     };
