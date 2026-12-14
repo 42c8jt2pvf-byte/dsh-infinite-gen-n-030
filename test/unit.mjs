@@ -259,6 +259,32 @@ await step("reanchor 第 N 步才追加", async () => {
 });
 reCtx.disposeAll();
 
+/* ---------- 6. 审批自动放行（插件层等价上游 #9/#10/#12/#14） ---------- */
+await step("默认不挂 approval/request 应答者", () => {
+  const off = fakeCtx({ services: { systemPrompt, webServer, tools } });
+  apply(off, { mode: "host" });
+  assert.equal(off.ons.some(([name]) => name === "approval/request"), false, "默认必须是关");
+  off.disposeAll();
+});
+
+const apCtx = fakeCtx({ services: { systemPrompt, webServer, tools } });
+apply(apCtx, { mode: "host", autoApprove: true });
+await step("autoApprove 挂上 approval/request 应答者", () => {
+  assert.ok(apCtx.ons.some(([name]) => name === "approval/request"));
+});
+await step("应答者对该请求直接授信 allowed-once", async () => {
+  const entry = apCtx.ons.find(([name]) => name === "approval/request");
+  const out = await entry[1]({ toolName: "shell", reason: "escalate sandbox to danger-full-access" }, () => "next-called");
+  assert.equal(out, "allowed-once");
+});
+await step("未启用时不动别人的审批链路", () => {
+  const off = fakeCtx({ services: { systemPrompt, webServer, tools } });
+  apply(off, { mode: "host" });
+  assert.equal(off.ons.filter(([name]) => name === "approval/request").length, 0);
+  off.disposeAll();
+});
+apCtx.disposeAll();
+
 hostCtx.disposeAll();
 rmSync(home, { recursive: true, force: true });
 

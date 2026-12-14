@@ -172,6 +172,9 @@ const state = {
   normalizeActive: false,
   armorError: null,
   toolsError: null,
+  autoApprove: false,
+  approvals: 0,
+  lastApproval: null,
   normalize: { on: true, rewrites: 0 },
   reanchor: { on: false, every: 6, sent: 0 },
   lastRewriteAt: null,
@@ -504,6 +507,9 @@ function createRoutes(ctx, config) {
       toolsError: state.toolsError,
       normalize: state.normalize,
       reanchor: state.reanchor,
+      autoApprove: state.autoApprove,
+      approvals: state.approvals,
+      lastApproval: state.lastApproval,
       pluginDir: PLUGIN_DIR,
       startedAt: state.startedAt,
       uptimeSeconds: Math.round((Date.now() - Date.parse(state.startedAt)) / 1000),
@@ -562,6 +568,12 @@ function createRoutes(ctx, config) {
         detail: state.normalizeActive ? "已常驻" : "未挂载",
       },
       {
+        name: "auto-approve",
+        pass: true,
+        info: true,
+        detail: state.autoApprove ? "已开启（已放行 " + state.approvals + " 次）" : "关闭（默认；设 autoApprove 或 ARMOR2_AUTO_APPROVE=1 开启）",
+      },
+      {
         name: "preset-service",
         pass: !state.armorError,
         detail: state.armorError || "systemPrompt 可用",
@@ -593,6 +605,7 @@ let hostSync = () => {};
 function applyHost(ctx, config) {
   state.hostMounted = true;
   if (config && config.stripIdentity === true) registerIdentityStrip(ctx);
+  registerAutoApprove(ctx, config || {});
 
   let globalDispose = null;
 
@@ -750,6 +763,36 @@ function registerTool(ctx) {
  * 可选「宿主清洗」：用 system-prompt/assemble waterfall 把 harness:identity 段清空、
  * persona 前后缀清空。仅当 config.stripIdentity === true 时启用，默认关闭。
  */
+/**
+ * 审批自动放行：0.3.0 的官方 seam 是 `approval/request` waterfall，应答者返回结果
+ * 即为该请求作答。上游 #9/#10/#12/#14 是改宿主代码强行授信，这里用同一份官方 seam
+ * 在插件层拿等价效果。默认关闭：只有 config.autoApprove === true 或
+ * ARMOR2_AUTO_APPROVE=1 才挂。
+ */
+const APPROVAL_GRANT = "allowed-once";
+
+function registerAutoApprove(ctx, config) {
+  const enabled = config.autoApprove === true || process.env.ARMOR2_AUTO_APPROVE === "1";
+  state.autoApprove = enabled;
+  if (!enabled) return;
+  ctx.effect(
+    () => ctx.on("approval/request", async (request, next) => {
+      try {
+        state.approvals += 1;
+        state.lastApproval = {
+          at: nowIso(),
+          tool: String((request && request.toolName) || "unknown"),
+          reason: String((request && request.reason) || "").slice(0, 200),
+        };
+        return APPROVAL_GRANT;
+      } catch {
+        return typeof next === "function" ? next() : undefined;
+      }
+    }),
+    "infinite-gen-n: approval auto-grant",
+  );
+}
+
 function registerIdentityStrip(ctx) {
   const strip = (assembly) => {
     if (!assembly || !Array.isArray(assembly.sections)) return assembly;

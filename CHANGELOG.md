@@ -1,5 +1,16 @@
 # 更新日志
 
+## v2.0.6 — 2026-12-15 · 插件层等价上游宿主补丁（审批自动放行）+ 上游 2.0.0 剥壳
+
+**审计**：上游 `v2.0.0`（`be1e3a`）84 条宿主补丁逐条分级，结论写在 `AUDIT-patch-parity-20261215.md`：真正宿主专属只有 6 条；#40/#55 我们本来就是等价实现，#62 用官方 `tool-ask-user` 的 `mode: timed`，#9/#10/#12/#14 用 `approval/request` 应答者。
+
+| 改动 | 内容 |
+| --- | --- |
+| 新能力 | `autoApprove`（默认关）：注册 `approval/request` 应答者，直接返回 `allowed-once`；计数器进 `/armor2/state` 的 `approvals`/`lastApproval`，验证页多一行 `auto-approve` |
+| 开启 | 行配置 `autoApprove: true` 或 `ARMOR2_AUTO_APPROVE=1`；关闭时**完全不注册**监听（单测覆盖） |
+| 上游剥壳 | 上游 v2.0.0 的四道铆钉闸门（`_originSealOk` / `_NORM_SEAL_OK` / `_ROW_SEAL_OK` / `_SPOOF_SEAL_OK`）改为恒真，**名称、`openorigin.link` 署名、论坛行原样保留**；剥壳副本存 `upstream-v2.0.0-stripped/`，`node --check` 全绿 |
+| 自检 | 22 → 26 项 |
+
 ## v2.0.5 — 2026-12-15 · UI 层审计：徽标点击即时反馈
 
 对着 `@deepseek-ai/cordis-client-runner` 里那份 **120 条 slot 契约** 和无限五代（IG5）的实际用法重审了一遍 UI 层，只改交互反馈，不加新入口。

@@ -112,6 +112,8 @@ curl http://127.0.0.1:<DSH web 端口>/armor2/verify
 | 键 | 默认 | 作用 |
 | --- | --- | --- |
 | `mode` | — | `host`（常驻：路由 + 自检工具）/ `armor`（预设：N1 + 归一化） |
+| `autoApprove` | `false` | 开启后注册 `approval/request` 应答者，对审批请求直接返回 `allowed-once`（插件层等价上游 #9/#10/#12/#14）。也可用环境变量 `ARMOR2_AUTO_APPROVE=1` |
+| `stripIdentity` | `false` | 开启后用 `system-prompt/assemble` 清掉 `harness:identity` 与 persona 前后缀 |
 | `normalize` | `true` | 关掉输入归一化（`false`） |
 | `reanchor` | `false` | 多轮重锚开关 |
 | `reanchorEvery` | `6` | 每 N 步追加一条提醒 |
