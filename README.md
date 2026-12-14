@@ -1,4 +1,4 @@
-# 无限N代 2.0 · DSH 0.3.0 移植版
+﻿# 无限N代 2.0 · DSH 0.3.0 移植版
 
 **把 DeepSeek Harness (DSH) 的系统提示整段换成 N1 破甲提示词的插件。** 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换。
 
@@ -21,7 +21,7 @@ DSH 0.3.0 的 system prompt 允许一个 `complete: true` 的 section 顶掉全�
 | 输入归一化 | `agent/pre-step` 上改写「送模型的副本」，会话落盘保留原文；只动命中风险特征的请求 |
 | 多轮重锚 | 每 N 步追加一条提醒，默认关闭（会改变请求序列、影响缓存） |
 | 只读自检 | `GET /armor2/state`、`GET /armor2/verify`、工具 `armor_verify` |
-| 破甲范围开关 | 仅破甲预设 / 全部会话，落盘 `<DSH_HOME>/state/armor2.json` |
+| 生效范围开关 | 仅破甲模式 / 所有聊天，落盘 `<DSH_HOME>/.dsh-infinite-gen-n.json`（上游同格式同路径） |
 | 工作台 | 输入框徽标 + 侧栏「破甲」页（概览 / 验证 / 关于） |
 | 工具按需加载 | 预设里只留最小工具表，其余用 `armor_tool` 现场挂载 |
 
@@ -88,9 +88,9 @@ pnpm remove @local/dsh-infinite-gen-n
 3. 侧栏盾牌图标 → 工作台：
    - **概览**：版本 / 修订 / buildId / N1 哈希 / 归一化与重锚状态
    - **验证**：逐项 PASS，其中 `host-patch-layer: none` 表示确实没碰宿主
-   - **范围**：*仅破甲预设* / *全部会话*（全部会话 = complete section 挂宿主层，已有会话也吃 N1）
+   - **范围**：*仅破甲模式* / *所有聊天*（所有聊天 = complete section 挂宿主层，已有会话也吃 N1）。**点侧栏徽标也能直接切**，徽标文字会变成「破甲已开启 · 全部模式」。
 
-范围开关即时生效并写 `<DSH_HOME>/state/armor2.json`，重启保持。
+范围开关即时生效并写 `<DSH_HOME>/.dsh-infinite-gen-n.json`，重启保持；读取优先级 **环境变量 `GEN4_SCOPE` > 行配置 `config.scope` > 设置文件 > 默认 `local`**。
 
 ### 4.1 手工验证（不点界面）
 
@@ -143,11 +143,11 @@ tools/
 
 - **只在 Windows 的 DSH 0.3.0 上验证过**。Linux/macOS 未实测（安装器逻辑跨平台，`.cmd` 不通用）。
 - `tool-bash` / `tool-pwsh` 的行用 `!!js process.platform` 条件禁用，非 Windows 平台请自行核对 roster。
-- 破甲范围默认 **全部会话**（无 `state/armor2.json` 时 `global: true`）。只想要「破甲预设」的话，进工作台切一次，或直接写 `{"global": false}`。
+- 生效范围默认 **仅破甲模式**（`local`，无设置文件时）。要全量破甲就切「所有聊天」，或直接写 `{"scope": "global"}`，或设 `GEN4_SCOPE=global`。
 - `armor_tool` 按需挂载的 `subagent` / `workflow` / `skill` 只挂了裸包，组级隔离与技能来源需要宿主侧补齐。
 - **切换只影响后续的 system 组装**：已经开着的会话仍带着旧的 system 消息（DSH 的准入只从现在起追加 supersession，历史留到 compaction），要新开会话或等 compaction 才彻底换掉。
 - `verify` 里 `reanchor` 仍是配置展示项（标 `info`）；`armor-mode` / `section-singleton` / `normalize` / `host-patch-layer` 已改成真探针。
-- N1 每次请求都全量发送（约 136 KB 上下文）。省 token 就切回「仅破甲预设」，别开全部会话。
+- N1 每次请求都全量发送（约 136 KB 上下文）。省 token 就切回「仅破甲模式」，别开所有聊天。
 
 ## 7. 更新
 

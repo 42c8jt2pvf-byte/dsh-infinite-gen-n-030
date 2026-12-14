@@ -423,6 +423,15 @@ function applyArmor(ctx, config) {
     );
   }
 
+  // 预设里只留一行 loader：armor_tool 由本实例顺带注册，避免同一包在同一个预设作用域里挂两次。
+  if (config.tools !== false) {
+    try {
+      applyTools(ctx);
+    } catch (error) {
+      state.toolsError = String((error && error.message) || error);
+    }
+  }
+
   return () => {
     state.armorMounted = false;
   };

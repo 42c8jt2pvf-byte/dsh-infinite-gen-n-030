@@ -61,10 +61,6 @@
           - id: tool-plugin-market
             name: '@deepseek-ai/dsh-plugin-market/tools'
             disabled: true
-          - id: armor-tool
-            name: '@local/dsh-infinite-gen-n'
-            config:
-              mode: tools
           - id: armor-core
             name: '@local/dsh-infinite-gen-n'
             config:
