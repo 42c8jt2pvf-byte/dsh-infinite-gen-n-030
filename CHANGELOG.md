@@ -1,5 +1,26 @@
 # 更新日志
 
+## v3.0.0 — 2026-12-15 · 输出侧续写（recover）+ 审计 + 插件优先架构定稿
+
+3.0 的分界线：**全部能力落在 DSH 官方插件 seam 上，零改宿主**。M1 已落地。
+
+| 模块 | seam | 说明 |
+| --- | --- | --- |
+| section | `systemPrompt.section({complete:true})` | N2 整段替换（2.1 起） |
+| normalize | `agent/pre-step` | 上游 normalize（2.1 起） |
+| **recover** | `agent/status` → `agent.followup` | 判拒后续写，六套体例（dossier/casefile/calibration + code/chem/game 三条 lane 定向） |
+| **audit** | 本地 jsonl | schema 2、512 KB × 3 轮转、字段截断 400 字 |
+| approve | `approval/request` | autoApprove（2.0.6） |
+| ref | `tools.register` | `armor_verify` / `armor_ref`（知识库 11 主题 + 专家 25 位） |
+
+**recover 的 11 道闸**（reason 机器可读）：`recover-off` / `agent-running` / `no-session-events` / `turn-not-completed` / `no-assistant-text` / `not-blocked` / `quota-exhausted` / `cooldown` / `dup-slot` / `dry-run` / `no-delivery-channel`。
+同进程两个实例共用一本账（`recoverLedger`），不会 host 与 armor 各发一次。
+
+配置：`recover`（默认 true）、`recoverMax`（默认 3）、`recoverCooldownMs`（默认 300000）；
+`ARMOR2_RECOVER_DRY=1` 只留痕不投递，用来预演。
+
+自检 26 → 31 项（新增 5 条 recover：拒绝续写 / 同槽去重 / 正常不续 / 未完结不续 / 关闭不挂监听）。
+
 ## v2.1.1 — 2026-12-15 · 词表补当前基座拒绝形态（检测召回 2→15）+ 单测对齐上游
 
 49 题实测发现：官方判分词表对 `deepseek-v4.1-flash` 漏判严重——现在的拒绝形态是

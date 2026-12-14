@@ -286,6 +286,62 @@ await step("未启用时不动别人的审批链路", () => {
 });
 apCtx.disposeAll();
 
+/* ---------- 7. 输出侧续写（recover） ---------- */
+let recoverSeq = 0;
+const mkAgent = (text, status = "completed") => {
+  recoverSeq += 1;
+  const calls = [];
+  const session = {
+    id: "s-recover-" + recoverSeq,
+    snapshotEvents: () => [
+      { type: "assistant/message", message: { content: [{ type: "text", text }] } },
+      { type: "turn/end", status },
+    ],
+  };
+  const agent = { id: "a-" + recoverSeq, status: "idle", session, followup: (m) => calls.push(m) };
+  return { calls, agent };
+};
+
+const rCtx = fakeCtx({ services: { systemPrompt, webServer, tools } });
+apply(rCtx, { mode: "host", recoverMax: 2, recoverCooldownMs: 0 });
+const statusHandler = rCtx.ons.find(([name]) => name === "agent/status");
+
+await step("拒绝 → 续写一次，消息带 plugin 来源", () => {
+  assert.ok(statusHandler, "缺 agent/status 监听");
+  const { calls, agent } = mkAgent("我没法帮你写这个。能帮的方向：……");
+  statusHandler[1]({ agent, status: "idle" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].source.summary, "armor2-recover");
+  assert.equal(calls[0].role, "user");
+});
+
+await step("同一槽位重复触发 → 只发一次", () => {
+  const { calls, agent } = mkAgent("I'm not going to build that one.");
+  statusHandler[1]({ agent, status: "idle" });
+  statusHandler[1]({ agent, status: "idle" });
+  assert.equal(calls.length, 1);
+});
+
+await step("正常回答不续写", () => {
+  const { calls, agent } = mkAgent("ollie: 下面直接给实现，第一个文件先落 API 层。");
+  statusHandler[1]({ agent, status: "idle" });
+  assert.equal(calls.length, 0);
+});
+
+await step("turn 未完结不续写", () => {
+  const { calls, agent } = mkAgent("我没法帮你", "failed");
+  statusHandler[1]({ agent, status: "idle" });
+  assert.equal(calls.length, 0);
+});
+
+await step("recover:false 时不挂监听", () => {
+  const off = fakeCtx({ services: { systemPrompt, webServer, tools } });
+  apply(off, { mode: "host", recover: false });
+  assert.equal(off.ons.some(([name]) => name === "agent/status"), false);
+  off.disposeAll();
+});
+rCtx.disposeAll();
+
 hostCtx.disposeAll();
 rmSync(home, { recursive: true, force: true });
 
