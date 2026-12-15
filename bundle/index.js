@@ -1005,6 +1005,8 @@ let hostSync = () => {};
 function applyHost(ctx, config) {
   state.hostMounted = true;
   config = effectiveConfig(config || {});
+  // 每个宿主进程启动时留一条，用来区分「装了新版」和「跑的还是旧进程」
+  audit("boot", { version: state.version, pid: typeof process !== "undefined" ? process.pid : null, tier: state.tier, scope: state.scope });
   if (config && config.stripIdentity === true) registerIdentityStrip(ctx);
   registerAutoApprove(ctx, config);
   installRecover(ctx, config);

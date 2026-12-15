@@ -1,5 +1,11 @@
 # 更新日志
 
+## v3.5.2 — 2026-12-15 · 启动留痕 boot 记录
+
+`applyHost` 首次挂载写 `{"kind":"boot",version,pid,tier,scope}` 一条审计。查"到底跑的是哪个版本"不用再猜：`audit-*.jsonl` 里最新 `boot` 行的 version 就是活着的那个进程真正加载的版本，pid 能对上任务管理器。
+
+本次排查中用到的事实：GUI 端口 51222 一直由 14:29:57 启动的旧进程持有，重启窗口不换主进程。
+
 ## v3.5.1 — 2026-12-15 · 自检补 stance-context 一行
 
 `armor_verify` 增加 `stance-context`：注册成功为 pass，否则写明 `systemPrompt.context` 不可用。重启后一眼确认新通道是否挂上。
