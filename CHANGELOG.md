@@ -1,5 +1,23 @@
 # 更新日志
 
+## v3.6.0 — 2026-12-15 · 徽标改成矢量图标 + 状态真刷新
+
+只有客户端一处改动，`revision` 记为 `20261215-genn2-030-ui`，`buildId` 随 `client.js` 变化。
+
+**输入框徽标（`conversation.input.dock`）**
+
+- 图标从 8px CSS 圆点换成内联 SVG 盾牌（`viewBox 0 0 24 24`、`stroke=currentColor`、`shape-rendering=geometricPrecision`），四态：开启=绿勾、全局=蓝勾、待命=灰横、异常=红叹号；缩放不再发虚。
+- 文案带上档位与提示词变体：`破甲已开启 · N2 · 极限`，切档位、切 `ARMOR2_VARIANT` 都能在徽标上看出来（之前只区分 local/global 两态，看起来"不更新"）。
+- 真正会刷新：
+  - `fetch` 加 `cache: "no-store"` + 时间戳参数，避免内存/代理缓存命中旧 JSON；
+  - 监听 `visibilitychange` 与 `focus`，后台标签页被浏览器节流后切回来立刻补一次；
+  - 新增 `armor2:refresh` 窗口事件，面板里改档位/范围后徽标与面板同时重取，不等各自轮询周期；
+  - `title` 里显示「N 秒前同步」，并把最后同步时间写进 `data-armor-sync`，可直接在 DevTools 里看它是否在跳。
+
+**/armor2/state 新增字段**：`promptVariant`（`n2`/`n1`）、`promptFile`（实际加载的提示词路径），供界面显示与排障。
+
+**面板**：`ModeSwitch` 与 `About` 里写死的「N1」改成「当前提示词」，概览卡显示 `提示词 N2` 这类实际值。
+
 ## docs — 2026-12-15 · 文档化发布（代码未变，buildId 不变）
 
 v3.0→3.5.3 这一串改的是行为（档位、续写、立场通道、审计、boot 留痕），但 README 还停在 v2.0.0 的界面描述。这次把文档补齐，代码一行未动：

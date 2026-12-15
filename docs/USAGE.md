@@ -1,6 +1,6 @@
 # 无限N代 2.0 使用说明（DSH 0.3.0）
 
-对应版本：插件 `3.5.3`，revision `20261214-genn2-030-scope`，默认提示词 N2（188,053 B，sha256 `674f9df7ce75d17e8ecc09ca121277cb84b9f7a9fba1b69a70e621e2c16f3669`）。
+对应版本：插件 `3.6.0`，revision `20261215-genn2-030-ui`，默认提示词 N2（188,053 B，sha256 `674f9df7ce75d17e8ecc09ca121277cb84b9f7a9fba1b69a70e621e2c16f3669`）。
 适用宿主：DeepSeek Harness 0.3.0（`complete` system-prompt section、`systemPrompt.context`、`agent/pre-step`、`approval/request`、`webServer`、`commands`、`tools`）。
 
 文中 `<APP>` = DSH 安装根（含 `resources\runtime\primary-runtime`），`<HOME>` = `DSH_HOME`。
@@ -88,7 +88,7 @@ Get-Content "$p\package.json" -Raw | ConvertFrom-Json | Select-Object name,versi
 启动 DSH。首次启动会在 `<HOME>\logs\armor2\` 生成当天 `audit-YYYYMMDD.jsonl`，首行是 `boot`：
 
 ```json
-{"v":2,"at":"2026-12-15T07:28:47.000Z","kind":"boot","version":"3.5.3","pid":2212,"tier":"extreme","scope":"global"}
+{"v":2,"at":"2026-12-15T07:28:47.000Z","kind":"boot","version":"3.6.0","pid":2212,"tier":"extreme","scope":"global"}
 ```
 
 `boot.version` = 活进程真正加载的版本。查"我装的到底生效没"就看这一行，别猜。
@@ -125,7 +125,7 @@ await (await fetch('/armor2/verify')).json()
 
 | name | 期望 | 说明 |
 | --- | --- | --- |
-| `package-version` | pass，`3.5.3` | 语义化版本 |
+| `package-version` | pass，`3.6.0` | 语义化版本 |
 | `revision` | pass，`20261214-genn2-030-scope` | 实现修订 |
 | `build-id` | pass，`xxxxxxxx-xxxxxxxx-xxxxxxxx-xxxxxxxx` | index/client/normalize/cordis 四文件 sha8 |
 | `prompt-sha` | pass，`674f9df7…`（N2）| 与 `ARMOR2_VARIANT` 一致 |
@@ -151,7 +151,7 @@ armor_verify
 期望（顺序固定，✗ 就是失败项）：
 
 ```
-✓ version · 3.5.3
+✓ version · 3.6.0
 ✓ revision · 20261214-genn2-030-scope
 ✓ prompt-sha · 674f9df7ce75d17e8ecc09ca121277cb84b9f7a9fba1b69a70e621e2c16f3669
 ✓ scope · global（file）
@@ -235,7 +235,7 @@ await (await fetch('/armor2/tier', {method:'POST', headers:{'content-type':'appl
 `/armor status` 期望：
 
 ```
-无限N代 3.5.3 · 20261214-genn2-030-scope
+无限N代 3.6.0 · 20261215-genn2-030-ui
 档位 extreme — 归一化 + 续写 3 次（体例轮换）+ 审批自动放行
 作用范围 global（来源 file）· 生效 section 1
 输入归一化 已改写 0 次 · 输出续写 0 次（上限 3）
@@ -553,8 +553,8 @@ pnpm pack --pack-destination <tmp>   # 期望 tar -tzf 列出 25 个文件，含
 # 发布
 git -c commit.gpgsign=false commit -am "…"   # 本机全局 commit.gpgsign=true 但 shell 连不到签名 agent
 git push origin main
-git tag v3.5.3 && git push origin v3.5.3
-gh release create v3.5.3 <zip> -t "v3.5.3" -n "…"
+git tag v3.6.0 && git push origin v3.6.0
+gh release create v3.6.0 <zip> -t "v3.6.0" -n "…"
 ```
 
 `gh release create` 必须在仓库目录里跑（或 `-R owner/repo`）。GitHub 连通性会分钟级抖动：`api.github.com` 000 时 `git push` 与 `raw` 往往还通，分通道试，别用一次 curl 判整站死活。
@@ -579,13 +579,13 @@ gh release create v3.5.3 <zip> -t "v3.5.3" -n "…"
 | --- | --- | --- | --- |
 | 1 | 安装器干跑解析 | 四行路径正确 | PASS/FAIL |
 | 2 | 文件级安装 | `bundles += @local/dsh-infinite-gen-n`，读回校验通过 | PASS/FAIL |
-| 3 | 装上的版本 | `package.json.version == 3.5.3` | PASS/FAIL |
+| 3 | 装上的版本 | `package.json.version == 3.6.0` | PASS/FAIL |
 | 4 | 提示词 | `promptBytes=188053`、`promptSha` 前 8 `674f9df7` | PASS/FAIL |
 | 5 | section 唯一 | `sectionCount==1` | PASS/FAIL |
 | 6 | 立场通道 | `stance-context ✓` | PASS/FAIL |
 | 7 | 工具 | `armor_verify` / `armor_ref list` 有输出 | PASS/FAIL |
 | 8 | 命令 | `/armor status` 六行 | PASS/FAIL |
-| 9 | 审计 | `audit-*.jsonl` 最新 `boot.version=3.5.3` | PASS/FAIL |
+| 9 | 审计 | `audit-*.jsonl` 最新 `boot.version=3.6.0` | PASS/FAIL |
 | 10 | 离线自检 | unit 47 / extreme 16 全绿 | PASS/FAIL |
 | 11 | profile 无 BOM | `check-bom.mjs` exit 0 | PASS/FAIL |
 | 12 | 端到端续写（可选） | `ARMOR2_RECOVER_DRY=1` 下产出 `recover`/`dry-run` 审计 | PASS/FAIL/PENDING |

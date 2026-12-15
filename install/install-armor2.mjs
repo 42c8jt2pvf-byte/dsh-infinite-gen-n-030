@@ -107,6 +107,28 @@ if (!existsSync(manifestPath)) {
 const run = (args, cwd) =>
   execFileSync(nodeExe, [pnpmCli, ...args], { cwd, stdio: ["ignore", "pipe", "inherit"] }).toString();
 
+/**
+ * pnpm 11 把「有依赖的构建脚本未批准」当成非零退出（ERR_PNPM_IGNORED_BUILDS），
+ * 但包已经装好了。本插件自身没有构建脚本，宿主那批（onnxruntime-node 之类）批不批
+ * 与插件无关，所以这个错误码按警告处理；其它错误照旧抛出。
+ */
+const installPackage = (spec, cwd) => {
+  try {
+    return execFileSync(nodeExe, [pnpmCli, "add", spec, "--config.strictDepBuilds=false"], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).toString();
+  } catch (error) {
+    const out = String((error && error.stdout) || "") + String((error && error.stderr) || "");
+    if (out.includes("ERR_PNPM_IGNORED_BUILDS") || out.includes("Ignored build scripts")) {
+      const line = out.split(/\r?\n/).find((l) => l.includes("Ignored build scripts")) || "部分依赖的构建脚本被 pnpm 拦下";
+      console.log("[armor2] 警告：", line.trim(), "（与本插件无关，继续）");
+      return out;
+    }
+    throw error;
+  }
+};
+
 console.log("[armor2] app     =", appRoot);
 console.log("[armor2] dshHome =", dshHome);
 console.log("[armor2] bundle  =", bundle);
@@ -140,48 +162,10 @@ if (linkMode) {
   console.log("[armor2] packed ->", target);
 }
 
-// 从 link 切到文件安装时，旧 lockfile/node_modules 会把解析结果留在 link 上，先清掉再装。
-// 但 node_modules 里可能躺着不算 dependencies 的兄弟 bundle，整体删掉会让 profile 的
-// bundles 指向空目录 —— 先搬到 .keep-<ts>，装完再搬回。
-if (!linkMode) {
-  const manifestBefore = JSON.parse(readFileSync(manifestPath, "utf8"));
-  const deps = new Set(Object.keys(manifestBefore.dependencies || {}));
-  const nm = join(profileDir, "node_modules");
-  const keepDir = join(profileDir, ".keep-" + Date.now());
-  const kept = [];
-  if (existsSync(nm)) {
-    for (const entry of readdirSync(nm, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      if (entry.name.startsWith(".") || entry.name === "@local" || deps.has(entry.name)) continue;
-      mkdirSync(keepDir, { recursive: true });
-      renameSync(join(nm, entry.name), join(keepDir, entry.name));
-      kept.push(entry.name);
-    }
-  }
-  rmSync(nm, { recursive: true, force: true });
-  rmSync(join(profileDir, "pnpm-lock.yaml"), { force: true });
-  console.log("[armor2] 已清理上一次安装（lockfile / node_modules）");
-  if (kept.length) {
-    console.log("[armor2] 暂存兄弟 bundle:", kept.join(", "));
-    process.env.ARMOR2_KEEP_DIR = keepDir;
-    process.env.ARMOR2_KEPT = kept.join(",");
-  }
-}
-
-run(["add", spec], profileDir);
-
-if (process.env.ARMOR2_KEEP_DIR && process.env.ARMOR2_KEPT) {
-  const nm = join(profileDir, "node_modules");
-  mkdirSync(nm, { recursive: true });
-  for (const name of process.env.ARMOR2_KEPT.split(",").filter(Boolean)) {
-    const from = join(process.env.ARMOR2_KEEP_DIR, name);
-    const to = join(nm, name);
-    if (existsSync(from) && !existsSync(to)) {
-      renameSync(from, to);
-      console.log("[armor2] 已归还兄弟 bundle:", name);
-    }
-  }
-}
+// 不清 node_modules：DSH 运行时会锁住已加载的原生模块（onnxruntime-node 等），
+// rm -rf 会 EPERM 并把整个 profile 弄成只剩半棵树。pnpm add 本身就是增量的，
+// 直接就地替换本包即可；lockfile 由 pnpm 自己更新。
+installPackage(spec, profileDir);
 
 /* ---------- 读回校验 ---------- */
 

@@ -58,7 +58,7 @@ try {
 }
 
 const PROMPT_SHA = createHash("sha256").update(PROMPT).digest("hex");
-const REVISION = "20261214-genn2-030-scope";
+const REVISION = "20261215-genn2-030-ui";
 
 /** 两个装载形态各用一个独立的 section 名：DSH 的 assembly 里名字重复会直接抛错，
  *  且「多于一个生效的 complete section」会让整个 assembly 失败。 */
@@ -172,6 +172,8 @@ const state = {
   buildId: BUILD_ID,
   promptSha: PROMPT_SHA,
   promptBytes: Buffer.byteLength(PROMPT, "utf8"),
+  promptVariant: PROMPT_VARIANT,
+  promptFile: PROMPT_FILE,
   startedAt: new Date().toISOString(),
   armorMounted: false,
   hostMounted: false,
@@ -858,6 +860,8 @@ function createRoutes(ctx, config) {
       buildId: state.buildId,
       promptSha: state.promptSha,
       promptBytes: state.promptBytes,
+      promptVariant: state.promptVariant,
+      promptFile: state.promptFile,
       armorMounted: state.armorMounted,
       hostMounted: state.hostMounted,
       armorError: state.armorError,

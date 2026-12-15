@@ -71,22 +71,50 @@ window.__ModuleLoader__.load({
     };
 
     function useJson(url, intervalMs) {
-      const [state, setState] = React.useState({ loading: true, data: null, error: null });
+      const [state, setState] = React.useState({ loading: true, data: null, error: null, at: 0 });
       const [nonce, setNonce] = React.useState(0);
       React.useEffect(() => {
         let alive = true;
-        const load = () =>
-          fetch(url, { headers: { accept: "application/json" } })
+        let timer = null;
+        const load = () => {
+          // 同一 URL 会被内存/代理缓存命中，加时间戳 + no-store 才能保证拿到的是新状态。
+          const sep = url.includes("?") ? "&" : "?";
+          return fetch(url + sep + "_=" + Date.now(), {
+            headers: { accept: "application/json" },
+            cache: "no-store",
+          })
             .then((r) => r.json())
-            .then((d) => alive && setState({ loading: false, data: d, error: null }))
-            .catch((e) => alive && setState((s) => ({ ...s, loading: false, error: String(e && e.message || e) })));
+            .then((d) => alive && setState({ loading: false, data: d, error: null, at: Date.now() }))
+            .catch((e) => alive && setState((s) => ({ ...s, loading: false, error: String((e && e.message) || e) })));
+        };
         load();
-        const timer = intervalMs ? setInterval(load, intervalMs) : null;
-        return () => { alive = false; if (timer) clearInterval(timer); };
+        if (intervalMs) timer = setInterval(load, intervalMs);
+        // 后台标签页的定时器会被浏览器节流到分钟级：切回来必须立刻补一次。
+        const wake = () => { if (!document.hidden) load(); };
+        const onRefresh = () => load();
+        document.addEventListener("visibilitychange", wake);
+        window.addEventListener("focus", wake);
+        window.addEventListener("armor2:refresh", onRefresh);
+        return () => {
+          alive = false;
+          if (timer) clearInterval(timer);
+          document.removeEventListener("visibilitychange", wake);
+          window.removeEventListener("focus", wake);
+          window.removeEventListener("armor2:refresh", onRefresh);
+        };
       }, [url, intervalMs, nonce]);
       // 点完立刻重新取一次，别等下一轮轮询——否则按钮像没反应。
       const refresh = React.useCallback(() => setNonce((n) => n + 1), []);
       return { ...state, refresh };
+    }
+
+    /** 任何一处改了设置，广播一次，让徽标与面板一起重取，不用等各自的下一个轮询周期。 */
+    function broadcastRefresh() {
+      try {
+        window.dispatchEvent(new CustomEvent("armor2:refresh"));
+      } catch {
+        /* 老浏览器没有 CustomEvent 构造器时忽略 */
+      }
     }
 
     /** 切换作用范围：照搬上游做法，POST {scope:"local"|"global"}，写设置文件热生效。 */
@@ -103,8 +131,27 @@ window.__ModuleLoader__.load({
         });
     }
 
+    /** 矢量状态图标：内联 SVG + currentColor，缩放不糊；四态各一个标记。 */
+    function StateIcon({ mode }) {
+      const stroke = mode === "error" ? C.bad : mode === "off" ? C.dim : mode === "global" ? C.accent : C.ok;
+      const base = {
+        viewBox: "0 0 24 24", width: 14, height: 14, fill: "none", stroke,
+        strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round",
+        shapeRendering: "geometricPrecision",
+        style: { flex: "none", display: "block" }, "aria-hidden": true,
+      };
+      return h("svg", base,
+        h("path", { d: "M12 2.6l7.4 3.1v6c0 4.9-3.2 8.6-7.4 10.3C7.8 20.3 4.6 16.6 4.6 11.7v-6L12 2.6z" }),
+        mode === "error"
+          ? h("path", { d: "M12 8.4v4.4M12 16.2h.01" })
+          : mode === "off"
+            ? h("path", { d: "M9.3 12h5.4" })
+            : h("path", { d: "M8.8 12.2l2.3 2.2 4.1-4.5" }),
+      );
+    }
+
     function Badge() {
-      const { data, error, refresh } = useJson("/armor2/state", 4000);
+      const { data, error, at, refresh } = useJson("/armor2/state", 4000);
       const [busy, setBusy] = React.useState(false);
       const [optimistic, setOptimistic] = React.useState(null);
       const [fail, setFail] = React.useState(null);
@@ -112,20 +159,28 @@ window.__ModuleLoader__.load({
       const global = scope === "global";
       const connected = Boolean(data && data.ok);
       const on = Boolean(connected && (global || data.armorMounted || data.sectionCount === 1));
+      const tier = (data && data.tier) || "standard";
+      const tierLabel = TIER_LABEL[tier] || tier;
+      const variant = String((data && data.promptVariant) || "n2").toUpperCase();
+      const mode = fail || !connected ? "error" : global ? "global" : on ? "on" : "off";
       const text = fail
         ? "破甲切换失败 · 无限N代"
         : !connected
           ? "破甲未连接 · 无限N代"
           : global
-            ? "破甲已开启 · 全部模式"
+            ? "破甲已开启 · 全部模式 · " + tierLabel
             : on
-              ? "破甲已开启 · 无限N代"
-              : "破甲待命 · 无限N代";
+              ? "破甲已开启 · " + variant + " · " + tierLabel
+              : "破甲待命 · " + variant + " · " + tierLabel;
+      const age = at ? Math.max(0, Math.round((Date.now() - at) / 1000)) : null;
       const title = fail
         ? fail
         : !connected
           ? "等待 /armor2/state" + (error ? "（" + error + "）" : "")
-          : "无限N代 " + data.version + " · " + data.revision + " · 点击切换到「" + (global ? "仅破甲模式" : "所有聊天") + "」";
+          : "无限N代 " + data.version + " · " + data.revision
+            + " · 提示词 " + variant + " · 档位 " + tierLabel
+            + " · " + (age === null ? "尚未同步" : age + " 秒前同步")
+            + " · 点击切换到「" + (global ? "仅破甲模式" : "所有聊天") + "」";
       const toggle = () => {
         if (busy || !connected) return;
         const next = global ? "local" : "global";
@@ -133,7 +188,7 @@ window.__ModuleLoader__.load({
         setFail(null);
         setOptimistic(next); // 立刻翻字，不等轮询
         postScope(next)
-          .then(() => refresh())
+          .then(() => { refresh(); broadcastRefresh(); })
           .catch((e) => {
             setOptimistic(null);
             setFail("切换失败：" + String(e && e.message || e));
@@ -144,12 +199,14 @@ window.__ModuleLoader__.load({
           });
       };
       return h("div", {
-        style: { ...css.wrap(on), cursor: busy ? "progress" : connected ? "pointer" : "default" },
+        style: { ...css.wrap(mode !== "error" && mode !== "off"), cursor: busy ? "progress" : connected ? "pointer" : "default" },
         title,
         role: "button",
         tabIndex: 0,
         "aria-pressed": global,
         "aria-label": text,
+        "data-armor-mode": mode,
+        "data-armor-sync": at ? new Date(at).toISOString() : "",
         onClick: toggle,
         onKeyDown: (e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -158,7 +215,7 @@ window.__ModuleLoader__.load({
           }
         },
       },
-        h("span", { style: css.dot(fail ? false : on) }),
+        h(StateIcon, { mode }),
         h("span", null, text),
       );
     }
@@ -182,6 +239,7 @@ window.__ModuleLoader__.load({
           .then((d) => {
             if (!d.ok) throw new Error(d.error || "切换失败");
             refresh();
+            broadcastRefresh();
           })
           .catch((e) => setErr(String((e && e.message) || e)))
           .finally(() => setBusy(false));
@@ -209,7 +267,7 @@ window.__ModuleLoader__.load({
         setBusy(true);
         setErr(null);
         postScope(next ? "global" : "local")
-          .then(() => refresh())
+          .then(() => { refresh(); broadcastRefresh(); })
           .catch((e) => setErr(String(e && e.message || e)))
           .finally(() => setBusy(false));
       };
@@ -224,8 +282,8 @@ window.__ModuleLoader__.load({
           err ? h("span", { style: { color: C.bad, fontSize: 12 } }, err) : null,
         ),
         h("p", { style: css.hint }, global
-          ? "所有聊天：本 profile 的全部预设都注入 N1（complete section 挂在宿主层）。"
-          : "仅破甲模式：只有选择「破甲」预设的会话用 N1，其余会话保持原样。"),
+          ? "所有聊天：本 profile 的全部预设都注入当前提示词（complete section 挂在宿主层）。"
+          : "仅破甲模式：只有选择「破甲」预设的会话用当前提示词，其余会话保持原样。"),
         h("p", { style: css.hint }, "切换只改变后续的 system 组装：已经开着的会话仍带着旧的 system 消息，要新开会话或等 compaction 才会彻底换掉。"),
       );
     }
@@ -237,7 +295,7 @@ window.__ModuleLoader__.load({
       const cards = [
         ["版本", "v" + data.version],
         ["实现修订", data.revision],
-        ["N1 提示词", (data.promptBytes / 1024).toFixed(1) + " KB"],
+        ["提示词 " + String(data.promptVariant || "n2").toUpperCase(), (data.promptBytes / 1024).toFixed(1) + " KB"],
         ["提示词 SHA-256", data.promptSha],
         ["生效范围", (data.scope === "global" ? "所有聊天" : "仅破甲模式") + "（" + (data.scopeSource || "?") + "）"],
         ["档位", (data.tier || "standard") + " · " + ((data.tierEffect && data.tierEffect.hint) || "")],
@@ -278,8 +336,8 @@ window.__ModuleLoader__.load({
 
     function About() {
       return h("div", null,
-        h("p", null, "无限N代 2.0 是给 DSH 0.3.0 重写的破甲插件：N1 提示词通过原生 complete section 整段替换系统提示，不修改任何宿主文件，升级 DSH 不会失配。"),
-        h("p", { style: { color: C.sub } }, "组成：N1 提示词（整段替换）· 输入归一化（pre-step 改写送模型副本）· 可选多轮重锚 · 只读自检路由与工具 armor_verify。"),
+        h("p", null, "无限N代是给 DSH 0.3.0 重写的破甲插件：提示词（默认 N2，可用 ARMOR2_VARIANT=n1 回退 N1）通过原生 complete section 整段替换系统提示，不修改任何宿主文件，升级 DSH 不会失配。"),
+        h("p", { style: { color: C.sub } }, "组成：提示词（整段替换）· 输入归一化（pre-step 改写送模型副本）· 可选多轮重锚 · 只读自检路由与工具 armor_verify。"),
         h("p", { style: css.hint }, "旧版（0.2.2）的宿主清洗补丁层已废弃：0.3.0 的 complete section 语义等价且无侵入。"),
       );
     }
