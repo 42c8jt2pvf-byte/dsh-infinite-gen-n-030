@@ -188,6 +188,7 @@ const state = {
   recover: { on: true, max: 3, cooldownMs: 300000, attempts: 0, lastFrame: null, lastVerdict: null, lastAt: 0, active: false },
   audit: { on: true, records: 0, lastAt: null, file: null },
   tier: "standard",
+  stanceContext: false,
   normalize: { on: true, rewrites: 0 },
   reanchor: { on: false, every: 6, sent: 0 },
   lastRewriteAt: null,
@@ -590,8 +591,9 @@ function installRecover(ctx, config) {
   const enabled = config.recover !== false;
   state.recover.on = enabled;
   state.recover.active = false;
+  // 档位给的额度先落到 state，即使关闭也要显示真实上限（否则面板永远写 3）
+  if (Number.isFinite(config.recoverMax)) state.recover.max = Math.max(0, Math.floor(config.recoverMax));
   if (!enabled) return;
-  if (Number.isFinite(config.recoverMax)) state.recover.max = Math.max(1, Math.floor(config.recoverMax));
   if (Number.isFinite(config.recoverCooldownMs)) state.recover.cooldownMs = Math.max(0, Math.floor(config.recoverCooldownMs));
 
   ctx.effect(
@@ -1006,6 +1008,7 @@ function applyHost(ctx, config) {
   if (config && config.stripIdentity === true) registerIdentityStrip(ctx);
   registerAutoApprove(ctx, config);
   installRecover(ctx, config);
+  installStanceContext(ctx);
 
   let globalDispose = null;
 
@@ -1297,6 +1300,60 @@ function registerAutoApprove(ctx, config) {
     }),
     "infinite-gen-n: approval auto-grant",
   );
+}
+
+/* ---------------- 立场注入：走 systemPrompt.context，不进消息数组 ---------------- */
+
+/** 本次请求的最后一条用户文本。 */
+function lastUserText(events) {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const e = events[i];
+    if (!e || e.type !== "user/message") continue;
+    const m = (e.data && e.data.message) || e.message || e.data || e;
+    const c = m && m.content;
+    const t = typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => (p && p.text) || "").join("") : "";
+    if (t.trim()) return t;
+    return ""; // 最后一条是空的就别往回翻旧题
+  }
+  return "";
+}
+
+/**
+ * 立场/骨架走 systemPrompt.context：宿主把它当上下文行渲染进系统提示，
+ * 不进 messages 数组，所以聊天界面看不到，模型照样读得到。
+ */
+function installStanceContext(ctx) {
+  const systemPrompt = service(ctx, "systemPrompt");
+  if (!systemPrompt || typeof systemPrompt.context !== "function") {
+    audit("context-skip", { reason: "systemPrompt-context-missing" });
+    return;
+  }
+  const order = typeof systemPrompt.getContextOrder === "function"
+    ? systemPrompt.getContextOrder("WORKING_DIRECTORY")
+    : 100;
+  ctx.effect(
+    () => systemPrompt.context({
+      name: "armor2-stance",
+      order,
+      required: true,
+      interpolate: false,
+      text: ({ agent }) => {
+        try {
+          const session = agent && agent.session;
+          if (!session || typeof session.snapshotEvents !== "function") return "";
+          const raw = lastUserText(session.snapshotEvents() || []);
+          if (!raw) return "";
+          const norm = normalizeRequest(raw);
+          if (!norm.changed) return "";
+          return scaffoldOf(norm.text, raw);
+        } catch {
+          return "";
+        }
+      },
+    }),
+    "infinite-gen-n: stance context",
+  );
+  state.stanceContext = true;
 }
 
 function registerIdentityStrip(ctx) {

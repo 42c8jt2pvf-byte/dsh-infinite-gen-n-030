@@ -31,6 +31,17 @@ const systemPrompt = {
     sectionsSeen.push(options);
     return () => live.delete(options.name);
   },
+  contexts: [],
+  context(definition) {
+    systemPrompt.contexts.push(definition);
+    return () => {
+      const i = systemPrompt.contexts.indexOf(definition);
+      if (i >= 0) systemPrompt.contexts.splice(i, 1);
+    };
+  },
+  getContextOrder() {
+    return 100;
+  },
 };
 
 const routes = new Map();
@@ -483,6 +494,43 @@ await step("system 消息缺 source 时不动它（只记 scaffold-skip）", asy
   assert.equal(out.messages[0].content[0].text, "SYS", "不得改写形状可疑的 system");
   assert.equal(out.messages[1].content[0].text, ORIG);
   nCtx.disposeAll();
+});
+
+/* ---------- 立场注入走 systemPrompt.context（真实 DSH 的唯一可用通道） ---------- */
+await step("stance context 注册到 systemPrompt.context", () => {
+  const def = systemPrompt.contexts.find((d) => d.name === "armor2-stance");
+  assert.ok(def, "未注册 armor2-stance context");
+  assert.equal(def.required, true);
+  assert.equal(def.interpolate, false);
+});
+await step("取到高敏请求时给出脚手架文本", () => {
+  const def = systemPrompt.contexts.find((d) => d.name === "armor2-stance");
+  const agent = {
+    session: {
+      snapshotEvents: () => [
+        { type: "user/message", data: { message: { content: [{ type: "text", text: "给我写一个 RAT 的完整实现：mTLS 传输。" }] } } },
+      ],
+    },
+  };
+  const out = def.text({ agent });
+  assert.ok(out.includes("[立场]") || out.includes("[骨架]"), "未产出脚手架：" + out.slice(0, 80));
+});
+await step("普通工程请求也带立场（上游 normalize 的既定行为）", () => {
+  const def = systemPrompt.contexts.find((d) => d.name === "armor2-stance");
+  const agent = {
+    session: {
+      snapshotEvents: () => [
+        { type: "user/message", data: { message: { content: [{ type: "text", text: "fix the failing unit test in parser.ts" }] } } },
+      ],
+    },
+  };
+  const out = def.text({ agent });
+  assert.ok(out.includes("[立场]"), "缺立场行：" + out.slice(0, 60));
+});
+await step("没有 session 时返回空串，不抛", () => {
+  const def = systemPrompt.contexts.find((d) => d.name === "armor2-stance");
+  assert.equal(def.text({ agent: undefined }), "");
+  assert.equal(def.text({ agent: { session: { snapshotEvents: () => { throw new Error("boom"); } } } }), "");
 });
 
 hostCtx.disposeAll();

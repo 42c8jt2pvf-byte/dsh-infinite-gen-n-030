@@ -1,5 +1,21 @@
 # 更新日志
 
+## v3.5.0 — 2026-12-15 · 立场改走 systemPrompt.context（真正生效的注入通道）
+
+重启后审计出现 `scaffold-skip: no-system-message`，说明**真实 DSH 的 `agent/pre-step` 决策里根本没有 system 消息**。也就是说 3.3.0–3.4.2 把框定语往 system 上挂的那条路，在真机上一次都没执行过——只有测试桩里"有"。
+
+| 通道 | 真实可用性 | 结论 |
+| --- | --- | --- |
+| 改用户消息 | 可用，但会显示在聊天框 | 用户明确否决 |
+| 往 decision.messages 塞 system | 决策里没有 system 消息 | 3.5.0 前是死代码 |
+| `systemPrompt.context()` | 官方 API，宿主渲染进系统提示 | **采用** |
+
+实现：注册 `{ name: "armor2-stance", required: true, interpolate: false, text: ({agent}) => … }`，从 `agent.session.snapshotEvents()` 取最后一条 `user/message`，跑 normalize，取脚手架文本返回。不进 messages，界面看不见。
+
+顺手修：`lite` 档现在把 recover 上限如实报成 0（之前永远显示 3）。
+
+自检：unit 48 + extreme 16（新增 context 注册、脚手架产出、空会话/抛错返回空串、普通工程请求同样带立场）。
+
 ## v3.4.2 — 2026-12-15 · 消息来源枚举修正 + 形状校验
 
 v3.4.1 修了裸 system 消息，复核时又揪出两个同类地雷（都会以 `undefined.kind` 形式炸在宿主侧）：
