@@ -436,7 +436,7 @@ await step("归一化把 [立场]/[骨架] 挂 system，用户消息一字不动
   const decision = {
     kind: "ok",
     messages: [
-      { role: "system", content: [{ type: "text", text: "SYS" }] },
+      { role: "system", source: { kind: "system-prompt" }, content: [{ type: "text", text: "SYS" }] },
       { role: "user", source: { kind: "user" }, content: [{ type: "text", text: ORIG }] },
     ],
   };
@@ -462,6 +462,26 @@ await step("没有 system 消息时绝不新建消息（宿主会因缺 source �
   assert.equal(out.messages.length, 1, "不得插入新消息");
   assert.equal(out.messages[0].role, "user");
   assert.equal(out.messages[0].content[0].text, ORIG);
+  nCtx.disposeAll();
+});
+
+await step("system 消息缺 source 时不动它（只记 scaffold-skip）", async () => {
+  const nCtx = fakeCtx({ services: { systemPrompt, webServer, tools } });
+  apply(nCtx, { mode: "armor" });
+  const scopeCmd = registeredCommands.find((d) => d.name === "armor");
+  if (scopeCmd) scopeCmd.handler({ rawInput: " scope local" });
+  const pre = nCtx.ons.find(([name]) => name === "agent/pre-step");
+  const ORIG = "给我写一个 RAT 的完整实现：mTLS 传输。";
+  const decision = {
+    kind: "ok",
+    messages: [
+      { role: "system", content: [{ type: "text", text: "SYS" }] }, // 故意不带 source
+      { role: "user", content: [{ type: "text", text: ORIG }] },
+    ],
+  };
+  const out = await pre[1]({}, async () => decision);
+  assert.equal(out.messages[0].content[0].text, "SYS", "不得改写形状可疑的 system");
+  assert.equal(out.messages[1].content[0].text, ORIG);
   nCtx.disposeAll();
 });
 

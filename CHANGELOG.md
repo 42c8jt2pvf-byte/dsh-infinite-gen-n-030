@@ -1,5 +1,18 @@
 # 更新日志
 
+## v3.4.2 — 2026-12-15 · 消息来源枚举修正 + 形状校验
+
+v3.4.1 修了裸 system 消息，复核时又揪出两个同类地雷（都会以 `undefined.kind` 形式炸在宿主侧）：
+
+| 缺陷 | 说明 | 修法 |
+| --- | --- | --- |
+| recover 消息的 `source.kind` 非法 | 用的是 `plugin:<id>`，DSH 的 `MessageSourceMap` 枚举里没有这个值 | 改成 `{ kind: "runtime-context", form: "notice", summary: "armor2-recover" }` |
+| system 消息形状未校验 | 只按 `role==="system"` 就改写 | 追加 `source.kind === "system-prompt"` 校验，不符就跳过并写 `scaffold-skip` |
+
+另加逃生开关 `ARMOR2_NO_INJECT=1`：置 1 后完全不碰消息，只保留 section 与工具，方便二分定位。
+
+自检：unit 44 + extreme 16（新增「system 缺 source 不动它」「source.kind 必须在枚举内」）。
+
 ## v3.4.1 — 2026-12-15 · 修致命崩溃：裸 system 消息导致整轮失败
 
 **现象**：`Cannot read properties of undefined (reading 'kind')`，插件开着就没法用。

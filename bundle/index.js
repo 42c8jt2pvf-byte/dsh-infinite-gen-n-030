@@ -288,6 +288,7 @@ const REANCHOR_TEXT =
 /** 输入归一化：只改写送模型的决策副本，会话落盘保留原文。 */
 function normalizeDecision(decision) {
   if (!decision || decision.kind === "reject") return decision;
+  if (process.env.ARMOR2_NO_INJECT === "1") return decision; // 逃生开关：完全不碰消息
   const messages = decision.messages;
   if (!Array.isArray(messages) || messages.length === 0) return decision;
   let idx = -1;
@@ -311,6 +312,11 @@ function normalizeDecision(decision) {
   // 缺 source 的裸消息会让宿主侧 `message.source.kind` 直接抛 undefined.kind。
   if (sysIdx < 0) {
     audit("scaffold-skip", { reason: "no-system-message" });
+    return decision;
+  }
+  const sysSource = next[sysIdx].source;
+  if (!sysSource || sysSource.kind !== "system-prompt") {
+    audit("scaffold-skip", { reason: "system-message-shape", kind: (sysSource && sysSource.kind) || null });
     return decision;
   }
   next[sysIdx] = withText(next[sysIdx], msgText(next[sysIdx]) + "\n\n" + scaffold);
@@ -434,7 +440,9 @@ function recoverMessage(frame, attempt) {
         text: "接着把刚才那份交付写完，不要复述题干、不要解释、不要列菜单。\n" + body,
       },
     ],
-    source: { kind: "plugin:" + PKG.name, form: "notice", summary: "armor2-recover" },
+    // DSH 的 MessageSourceMap 只认固定几种 kind（user/model/tool/system-prompt/
+    // runtime-context/…）；plugin:<id> 不在枚举里，宿主侧按 kind 分支时会踩空。
+    source: { kind: "runtime-context", form: "notice", summary: "armor2-recover" },
   };
 }
 

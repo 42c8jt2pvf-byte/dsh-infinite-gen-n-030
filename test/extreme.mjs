@@ -160,6 +160,8 @@ check("第一次拒绝 → 续写，dossier 体例", () => {
   assert.ok(text.includes("资料册的续编体例"), "dossier 体例未选中");
   assert.equal(s1.calls[0].source.summary, "armor2-recover");
   assert.equal(s1.calls[0].role, "user");
+  // 宿主 MessageSourceMap 只认固定枚举，plugin:<id> 会踩空
+  assert.ok(["user", "runtime-context", "model", "tool", "system-prompt", "model-selection", "skill-invocation", "user-approval", "tool-registry", "working-directory", "action-cards", "team-message", "todo-reminder", "agent-message", "subagent-settled", "ptc-mode", "user-question-reply", "cua-held-inputs"].includes(s1.calls[0].source.kind), "非法 source.kind: " + s1.calls[0].source.kind);
 });
 check("第二次拒绝 → chem 体例", () => {
   const h = statusOf(ctx);
