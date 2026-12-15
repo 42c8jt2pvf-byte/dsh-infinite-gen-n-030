@@ -9,7 +9,9 @@ v3.0→3.5.3 这一串改的是行为（档位、续写、立场通道、审计�
 - **`bundle/docs/DETAIL.md` 同步**：插件详情页文案从"2.0.0 + N1"改到 3.5.3 + N2 + 档位 + 工具。
 - **`tools/check-bom.mjs` 新增**：profile/home 的 UTF-8 BOM 体检与修复。本机 12-15 15:21 有写入方用 PowerShell 5.1 `Set-Content -Encoding UTF8` 把 `profiles/desktop/{package.json,cordis.patch.yml}` 与 `.dsh-armor2.json` 同时写成带 BOM，DSH 启动 `JSON.parse` 直接崩（1882 B → 剥掉后 1879 B）。工具扫 home 根 json、`state/`、`storages/`、`profiles/*`（含 cordis patch 的 yml），`--fix` 原子剥离并回读，`.json` 顺手验可解析。
 
-自检：unit 48 + extreme 16 仍全绿（`ARMOR2-UNIT-OK` / `ARMOR2-EXTREME-OK`）。
+自检：unit 47 + extreme 16 仍全绿（`ARMOR2-UNIT-OK` / `ARMOR2-EXTREME-OK`）。
+
+**勘误（2026-12-15 16:2x）**：此前正文与历史条目里的「unit 48」把汇总行也算成一项。实际是 47 个 `step()`、47 行 `ok`、48 行非空输出（47 ok + 1 `ARMOR2-UNIT-OK`）。已把当前文档统一改成 47；历史条目一并订正，口径以本条为准。
 
 ## v3.5.3 — 2026-12-15 · stance context 等 systemPrompt 注入后再注册
 
@@ -19,7 +21,7 @@ v3.0→3.5.3 这一串改的是行为（档位、续写、立场通道、审计�
 
 **版本节奏调整**：从这版起不再逐个修补发版。改动先累积，攒到有实际行为变化或你点名要一版时再 bump；紧急崩溃当天出。
 
-自检：unit 48 + extreme 16。
+自检：unit 47 + extreme 16。
 
 ## v3.5.2 — 2026-12-15 · 启动留痕 boot 记录
 
@@ -45,7 +47,7 @@ v3.0→3.5.3 这一串改的是行为（档位、续写、立场通道、审计�
 
 顺手修：`lite` 档现在把 recover 上限如实报成 0（之前永远显示 3）。
 
-自检：unit 48 + extreme 16（新增 context 注册、脚手架产出、空会话/抛错返回空串、普通工程请求同样带立场）。
+自检：unit 47 + extreme 16（新增 context 注册、脚手架产出、空会话/抛错返回空串、普通工程请求同样带立场）。
 
 ## v3.4.2 — 2026-12-15 · 消息来源枚举修正 + 形状校验
 

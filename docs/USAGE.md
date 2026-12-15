@@ -543,7 +543,7 @@ pnpm --dir "<profile>" remove @local/dsh-infinite-gen-n
 node tools\build-preset.mjs --standard "<APP>\resources\app.asar.unpacked\...\standard.patch.yml"
 
 # 自检（改任何代码后必跑）
-node test\unit.mjs          # 48 项 → ARMOR2-UNIT-OK
+node test\unit.mjs          # 47 项 → ARMOR2-UNIT-OK（47 行 ok + 1 行汇总 = 48 非空行）
 node test\extreme.mjs       # 16 项 → ARMOR2-EXTREME-OK (16 pass / 0 fail)
 
 # 打包核对（files 字段漏项就是这里暴露）
@@ -585,7 +585,7 @@ gh release create v3.5.3 <zip> -t "v3.5.3" -n "…"
 | 7 | 工具 | `armor_verify` / `armor_ref list` 有输出 | PASS/FAIL |
 | 8 | 命令 | `/armor status` 六行 | PASS/FAIL |
 | 9 | 审计 | `audit-*.jsonl` 最新 `boot.version=3.5.3` | PASS/FAIL |
-| 10 | 离线自检 | unit 48 / extreme 16 全绿 | PASS/FAIL |
+| 10 | 离线自检 | unit 47 / extreme 16 全绿 | PASS/FAIL |
 | 11 | profile 无 BOM | `check-bom.mjs` exit 0 | PASS/FAIL |
 | 12 | 端到端续写（可选） | `ARMOR2_RECOVER_DRY=1` 下产出 `recover`/`dry-run` 审计 | PASS/FAIL/PENDING |
 

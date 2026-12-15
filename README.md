@@ -8,7 +8,7 @@
 | --- | --- |
 | 插件包 | `bundle/`（Host + Client 两半边，`cordis.patch.yml` 注册预设与常驻实例） |
 | 安装器 | `install/install-armor2.mjs`（文件级装进 profile，带走查读回校验） |
-| 自检 | `test/unit.mjs`（48 项）· `test/extreme.mjs`（16 项）· `tools/check-bom.mjs`（profile BOM 体检） |
+| 自检 | `test/unit.mjs`（47 项）· `test/extreme.mjs`（16 项）· `tools/check-bom.mjs`（profile BOM 体检） |
 | 完整使用说明 | [docs/USAGE.md](./docs/USAGE.md) |
 | 逐版改动 | [CHANGELOG.md](./CHANGELOG.md) |
 
@@ -214,7 +214,7 @@ Select-String -Path "$env:DSH_HOME\logs\armor2\audit-$(Get-Date -f yyyyMMdd).jso
 ## 12. 自检
 
 ```powershell
-node test/unit.mjs        # 48 项 → 末行 ARMOR2-UNIT-OK，exit 0
+node test/unit.mjs        # 47 项 → 末行 ARMOR2-UNIT-OK，exit 0（47 行 ok + 1 行汇总 = 48 非空行）
 node test/extreme.mjs     # 16 项 → ARMOR2-EXTREME-OK (16 pass / 0 fail)，exit 0
 node tools/check-bom.mjs --dsh-home "$env:DSH_HOME"          # profile BOM 体检
 node tools/check-bom.mjs --dsh-home "$env:DSH_HOME" --fix    # 有 BOM 就就地剥掉
@@ -286,7 +286,7 @@ A DeepSeek Harness **0.3.0** port of [Minglink/dsh-infinite-gen-n](https://githu
 ```powershell
 node install\install-armor2.mjs --app "C:\Path\To\DeepSeek Harness" --profile desktop
 # restart DSH, create a session with the 破甲 (armor) preset
-node test/unit.mjs && node test/extreme.mjs     # 48 + 16 offline checks
+node test/unit.mjs && node test/extreme.mjs     # 47 + 16 offline checks
 ```
 
 Verified on Windows + DSH 0.3.0 only. Licensed under the upstream **non-commercial** terms (see [LICENSE](./LICENSE)). Full manual: [docs/USAGE.md](./docs/USAGE.md).
