@@ -254,21 +254,21 @@ node install\install-armor2.mjs --app "<DSH 安装目录>" --profile desktop
 ```
 bundle/
   package.json          # @local/dsh-infinite-gen-n，dsh.bundle.patch → cordis.patch.yml
-  cordis.patch.yml      # preset-armor（30 行插件 + armor-core）+ armor-host 常驻实例
+  cordis.patch.yml      # preset-armor（24 个宿主插件 + armor-core，共 25 条；另有 9 条嵌套子项）+ armor-host 常驻实例
   index.js              # Host：section / 归一化 / 立场 / 续写 / 档位 / 路由 / 工具 / 命令 / 审计
   client.js             # Client：输入框徽标 + 侧栏工作台（档位、范围、概览、验证）
   normalize.js          # 输入归一化（上游原件）
   armor-rules.js        # 判拒 / 免责 / 软化词表（运行时与回归共用一份）
   prompts/N2.md         # 默认提示词，188,053 B
   prompts/N1.md         # 旧版提示词，139,049 B（ARMOR2_VARIANT=n1）
-  knowledge/*.md        # 11 个主题（armor_ref knowledge）
+  knowledge/            # 11 个主题（10 个 .md + index.json；cloud 与 postex 共用 cloud-postex.md）
   specialists/roster.json  # 25 位专家（armor_ref specialist）
   locale/{zh,en}.json    # 插件元数据
   icon.svg
   docs/DETAIL.md        # 插件详情页文案
 docs/USAGE.md           # 完整使用说明
 install/                # 安装器 + .cmd 包装
-test/{unit,extreme}.mjs # 48 + 16 项离线自检
+test/{unit,extreme}.mjs # 47 + 16 项离线自检
 tools/build-preset.mjs  # 从官方 standard 预设重新派生 cordis.patch.yml
 tools/check-bom.mjs     # profile BOM 体检/修复
 ```

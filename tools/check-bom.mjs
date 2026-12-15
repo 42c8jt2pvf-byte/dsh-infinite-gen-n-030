@@ -138,9 +138,11 @@ for (const file of found) {
   }
 }
 
-// 没有 BOM 但也顺手报告一次坏 JSON（可能不是 BOM 引起，仍会导致启动失败）
-if (!found.length) {
-  for (const file of files.filter((f) => /\.json$/i.test(f))) {
+// 无 BOM 的 .json 一律做一次解析体检（可能不是 BOM 引起，仍会导致启动失败）；
+// 有 BOM 的交给上面 --fix 分支处理，避免重复报告
+{
+  const withBom = new Set(found);
+  for (const file of files.filter((f) => /\.json$/i.test(f) && !withBom.has(f))) {
     try {
       JSON.parse(readFileSync(file, "utf8"));
     } catch (error) {
@@ -158,7 +160,8 @@ if (json) {
   for (const f of report.fixed) console.log(`FIXED  ${f.path}  ${f.before}B -> ${f.after}B`);
   for (const f of report.failed) console.log(`FAIL   ${f.path}  ${f.error}`);
   for (const j of report.jsonBroken) console.log(`BADJSON ${j.path}  ${j.error}`);
-  if (!report.bom.length) console.log("[check-bom] OK  no BOM found");
+  if (!report.bom.length && !report.jsonBroken.length) console.log("[check-bom] OK  no BOM found");
+  else if (!report.bom.length) console.log(`[check-bom] 无 BOM，但有 ${report.jsonBroken.length} 个 JSON 解析失败（见上）`);
   else if (!fix) console.log("[check-bom] 加 --fix 就地剥离（原子替换，先写 .tmp-<pid> 再 rename）");
   else if (!report.failed.length) console.log("[check-bom] 全部已修；重启 DSH 生效");
 }

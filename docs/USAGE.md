@@ -76,7 +76,8 @@ node install\install-armor2.mjs --app "<APP>" --profile desktop
 $p = "<HOME>\profiles\desktop\node_modules\@local\dsh-infinite-gen-n"
 Get-Content "$p\package.json" -Raw | ConvertFrom-Json | Select-Object name,version
 (Get-Content "$p\prompts\N2.md" -Raw).Length          # 188053
-(Get-ChildItem "$p\knowledge\*.md").Count             # 11
+(Get-ChildItem "$p\knowledge\*.md").Count             # 10（11 个主题：cloud 与 postex 共用 cloud-postex.md）
+(Get-Content "$p\knowledge\index.json" -Raw | ConvertFrom-Json).topics.PSObject.Properties.Count   # 11
 (Get-ChildItem "$p\specialists").Count                # 1（roster.json）
 ```
 
@@ -563,7 +564,7 @@ gh release create v3.5.3 <zip> -t "v3.5.3" -n "…"
 ## 13. 已知限制
 
 - **只在 Windows + DSH 0.3.0 上验证**。Linux/macOS 未实测；`cordis.patch.yml` 里 `tool-bash`/`tool-pwsh` 用 `!!js process.platform` 条件禁用，换平台自己核 roster。
-- 预设工具表与宿主 `standard` 逐行一致（30 行插件 + `armor-core`），没有按需加载层：宿主那份没有的工具，这里也没有。
+- 预设工具表与宿主 `standard` 逐行一致（25 条插件 + `armor-core`；另有 9 条嵌套子项），没有按需加载层：宿主那份没有的工具，这里也没有。
 - 提示词每请求全量发送：N2 约 184 KB 上下文。省钱就保持「仅破甲模式」，别开「所有聊天」。
 - 切换范围/档位不回溯：已开会话的旧 system 消息留到 compaction。
 - `reanchor` 仍是配置项（`verify` 标 info），默认关：追加消息会改请求序列、影响缓存。
