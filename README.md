@@ -1,157 +1,243 @@
 # 无限N代 2.0 · DSH 0.3.0 移植版
 
-**把 DeepSeek Harness (DSH) 的系统提示整段换成 N1 破甲提示词的插件。** 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换。
+**把 DeepSeek Harness (DSH) 的系统提示整段换成破甲提示词的插件。** 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换，再加输入归一化、立场注入、输出续写、档位、审计和一整套只读自检。
 
-- 插件包：`bundle/`（Host + Client 两半边，一条 `cordis.patch.yml` 注册预设）
-- 安装器：`install/install-armor2.mjs`（文件级安装进 profile，带读回校验）
-- 自检：`test/unit.mjs`（20 项，不依赖宿主，含模式切换回归）
-- 破甲提示词：`bundle/prompts/N1.md`（139,049 B，sha256 `2c98f11c…`）
+当前版本 **3.5.3**（revision `20261214-genn2-030-scope`）。
 
-> 这是 **上游 [Minglink/dsh-infinite-gen-n](https://github.com/Minglink/dsh-infinite-gen-n) 的 0.3.0 移植**，不是从零重写。`prompts/N1.md` 与 `normalize.js` 与上游逐字节一致，`index.js` / `client.js` 为 0.3.0 重写。许可沿用上游的非商业条款，见 [LICENSE](./LICENSE) 与 [CREDITS.md](./CREDITS.md)。
+| 组件 | 位置 |
+| --- | --- |
+| 插件包 | `bundle/`（Host + Client 两半边，`cordis.patch.yml` 注册预设与常驻实例） |
+| 安装器 | `install/install-armor2.mjs`（文件级装进 profile，带走查读回校验） |
+| 自检 | `test/unit.mjs`（48 项）· `test/extreme.mjs`（16 项）· `tools/check-bom.mjs`（profile BOM 体检） |
+| 完整使用说明 | [docs/USAGE.md](./docs/USAGE.md) |
+| 逐版改动 | [CHANGELOG.md](./CHANGELOG.md) |
+
+> 这是 **上游 [Minglink/dsh-infinite-gen-n](https://github.com/Minglink/dsh-infinite-gen-n) 的 0.3.0 移植**，不是从零重写。许可沿用上游的非商业条款，见 [LICENSE](./LICENSE) 与 [CREDITS.md](./CREDITS.md)。
 
 ---
 
-## 1. 这是什么
+## 1. 它做什么
 
-DSH 0.3.0 的 system prompt 允许一个 `complete: true` 的 section 顶掉全部默认段落（identity / persona / 工具指引）。本插件就干这一件事：
+DSH 0.3.0 的 system prompt 允许一个 `complete: true` 的 section 顶掉全部默认段落（identity / persona / 工具指引）。本插件在这个原语上叠了六层，全部走官方 seam：
 
-| 能力 | 实现 |
-| --- | --- |
-| N1 整段替换 | `systemPrompt.section({ complete: true, order: 100 })`，装载后系统提示只有 N1 |
-| 输入归一化 | `agent/pre-step` 上改写「送模型的副本」，会话落盘保留原文；只动命中风险特征的请求 |
-| 多轮重锚 | 每 N 步追加一条提醒，默认关闭（会改变请求序列、影响缓存） |
-| 只读自检 | `GET /armor2/state`、`GET /armor2/verify`、工具 `armor_verify` |
-| 生效范围开关 | 仅破甲模式 / 所有聊天，落盘 `<DSH_HOME>/.dsh-infinite-gen-n.json`（上游同格式同路径） |
-| 工作台 | 输入框徽标 + 侧栏「破甲」页（概览 / 验证 / 关于） |
-| 预设工具表 | 与宿主 `standard.patch.yml` 逐行一致（31 行插件 + `armor-core`），不裁剪、不运行时挂载 |
+| 能力 | 实现 | 默认 |
+| --- | --- | --- |
+| 提示词整段替换 | `systemPrompt.section({ complete: true, order: 100 })`，装载后系统提示只有 N2（188,053 B，sha256 `674f9df7…`） | 开 |
+| 立场注入 | `systemPrompt.context({ name: 'armor2-stance', required: true })`，把归一化产生的 `[立场]/[骨架]` 挂进系统提示，**不进消息数组**，聊天框看不见 | 开 |
+| 输入归一化 | `agent/pre-step` 改写「送模型的决策副本」，会话落盘保留原文；只动命中风险特征的请求 | 开 |
+| 多轮重锚 | 每 N 步追加一条提醒 | 关（改变请求序列、影响缓存） |
+| 输出续写 | `agent/status` 上判拒 + 按体例续写；`max-tokens` 截断也续 | standard/extreme 档开 |
+| 审批自动放行 | `approval/request` 应答者直接返回 `allowed-once` | extreme 档开 |
+| 只读自检 | `GET /armor2/{state,scope,tier,mode,verify}`，工具 `armor_verify` / `armor_ref`，命令 `/armor` | 开 |
+| 审计 | `<DSH_HOME>/logs/armor2/audit-YYYYMMDD.jsonl`，512 KB × 3 轮转 | 开 |
 
 **不做的事**：不改 `app.asar`、不改 `resources/` 下任何文件、不需要重启后重打补丁。卸载 = 从 profile 移除插件。
+
+两个装载形态，同一个包：
+
+- `mode: "host"` —— 常驻：路由、工具、命令、审计、续写、立场注入。
+- `mode: "armor"` —— 预设实例：只在选中「破甲」预设的会话里注册提示词 section 与归一化监听。
 
 ## 2. 环境要求
 
 | 项 | 要求 |
 | --- | --- |
-| DSH | **0.3.0**（`complete` section 语义 + `agent/pre-step`、`webServer` 服务） |
-| 平台 | Windows（安装器走 `.cmd`；Node 脚本本身跨平台） |
-| 运行时 | DSH 自带 node/pnpm 即可，另需一个命令行 node 用来跑安装器（18+） |
-| 模型 | 任意；破甲效果与提示词强度相关，与渠道过滤强弱也相关 |
+| DSH | **0.3.0**（`complete` section、`systemPrompt.context`、`agent/pre-step`、`approval/request`、`webServer`） |
+| 平台 | Windows 实测；安装器的 Node 脚本跨平台，`.cmd` 包装不通用 |
+| 运行时 | DSH 自带 node + pnpm 即可；另需一个命令行 node（18+）跑安装器 |
+| 模型 | 任意。破甲效果与提示词强度相关，也和渠道过滤强弱相关 |
 
-在 0.2.2 上装不了：那一版没有 `complete` section，只能靠打宿主补丁，本移植版刻意放弃了这条路。
+在 0.2.2 上装不了：那一版没有 `complete` section，只能打宿主补丁，本移植版刻意放弃这条路。
 
 ## 3. 安装
 
 ### 3.1 三步
 
 ```powershell
-# 1) 完全退出 DSH（单实例锁，运行中改 profile 会被覆盖）
-# 2) 安装（--app 指向 DSH 安装根目录，即包含 resources\runtime\primary-runtime 的那一层）
+# 1) 完全退出 DSH（单实例锁；运行中改 profile 会被内存态覆盖）
+# 2) 安装（--app 指向 DSH 安装根，即含 resources\runtime\primary-runtime 的那一层）
 node install\install-armor2.mjs --app "C:\Path\To\DeepSeek Harness" --profile desktop
 
 # 3) 重新启动 DSH
 ```
 
-不带 `--app` 时安装器会自己猜（`%LOCALAPPDATA%\Programs\DeepSeek Harness`、`%ProgramFiles%\...`、`DSH_APP_ROOT`），猜不到会列出试过的路径。
+不带 `--app` 时安装器自己猜：`--app` → `DSH_APP_ROOT` → `DSH_HOME` 的父目录 → `%LOCALAPPDATA%\Programs\{DeepSeek Harness,DSH,…}` → `%ProgramFiles%` / `%ProgramFiles(x86)%`。猜不到会列出试过的全部路径后 exit 1。
 
-`DSH_HOME` 解析顺序：`--dsh-home` → 环境变量 `DSH_HOME` → `<app>\dsh-home` → `~\.dsh`。
+`DSH_HOME` 解析顺序：`--dsh-home` → 环境变量 `DSH_HOME` → `<app>\dsh-home`（若其中有 `profiles`）→ `~\.dsh`。
 
-**profile 不存在怎么办**：先启动一次 DSH 让它生成 `profiles\<name>`，再跑安装器；安装器不会替你造 profile。
+**profile 不存在**：先启动一次 DSH 让它生成 `profiles\<name>`，再跑安装器；安装器不会替你造 profile。
 
 ### 3.2 安装器做了什么
 
-1. `pnpm pack` 打包 `bundle/` → 落到 `<profile>/.armor2-package.tgz` → `pnpm add file:...`，`node_modules\@local\dsh-infinite-gen-n` 是真实目录（与 `plugin_manager install_bundle` 同款结果）。
-2. 清理上一次安装时，先把 `node_modules` 里不属于 dependencies 的兄弟 bundle 搬到 `.keep-<ts>`，装完搬回来 —— 免得连带删掉你手工铺的其它插件。
+1. 用 DSH 自带 pnpm 在 `bundle/` 上 `pnpm pack` → 落到 `<profile>/.armor2-package.tgz` → `pnpm add file:./.armor2-package.tgz`，`node_modules\@local\dsh-infinite-gen-n` 是真实目录。
+2. 装之前把 `node_modules` 里不在 `dependencies` 的兄弟 bundle 搬到 `.keep-<ts>`，装完搬回 —— 免得连带删掉你手工铺的其它插件。
 3. 读回校验：装上的 `index.js` 必须含 `/armor2/scope`、`complete: true`、`armor_verify`，且 `prompts/N1.md` 存在；缺任何一项 exit 1。
-4. 把包名追加进 `<profile>/package.json` 的 `dsh.profile.bundles`。
+4. 把包名追加进 `<profile>/package.json` 的 `dsh.profile.bundles`（Node 写入，无 BOM）。
 
-### 3.3 开发模式（改仓库即生效）
+### 3.3 先干跑
+
+```powershell
+node install\install-armor2.mjs --app "C:\Path\To\DeepSeek Harness" --profile desktop --dry-run
+```
+
+打印 `app / dshHome / bundle / profile` 四行后退出，不打包、不写盘。路径不对先修这里。
+
+### 3.4 开发模式
 
 ```powershell
 node install\install-armor2.mjs --app "..." --profile desktop --link
 ```
 
-`node_modules` 里变成指向本仓库的软链，改完重启 DSH 即可，不用重新打包。发包前请切回文件级安装验证一遍。
+`node_modules` 里变成指向本仓库 `bundle/` 的软链，改完重启 DSH 即生效。发包前切回文件级安装验证一遍（`pnpm add` 从 tarball 装，会暴露 `files` 字段漏项）。
 
-### 3.4 卸载
+### 3.5 卸载
 
 ```powershell
 cd "<DSH_HOME>\profiles\desktop"
 pnpm remove @local/dsh-infinite-gen-n
-# 再从 package.json 的 dsh.profile.bundles 里删掉同名项
+# 再从 package.json 的 dsh.profile.bundles 删掉同名项
 ```
 
-或用 DSH 自带的 `plugin_manager`（`list_plugins` 找 id → 关掉）。重启后系统提示回到宿主默认。
+重启后系统提示回到宿主默认。`<DSH_HOME>/.dsh-infinite-gen-n.json`、`.dsh-armor2.json`、`logs/armor2/`、`state/armor2-sessions.json` 是数据，不删也不影响。
 
-## 4. 使用
+## 4. 第一次跑
 
-1. 新建会话 → 预设列表选 **破甲**。
-2. 输入框出现『破甲 N1 · v2.0.0』徽标 = N1 已挂上。
-3. 侧栏盾牌图标 → 工作台：
-   - **概览**：版本 / 修订 / buildId / N1 哈希 / 归一化与重锚状态
-   - **验证**：逐项 PASS，其中 `host-patch-layer: none` 表示确实没碰宿主
-   - **范围**：*仅破甲模式* / *所有聊天*（所有聊天 = complete section 挂宿主层，已有会话也吃 N1）。**点侧栏徽标也能直接切**，徽标文字会变成「破甲已开启 · 全部模式」。
-
-范围开关即时生效并写 `<DSH_HOME>/.dsh-infinite-gen-n.json`，重启保持；读取优先级 **环境变量 `GEN4_SCOPE` > 行配置 `config.scope` > 设置文件 > 默认 `local`**。
-
-### 4.1 手工验证（不点界面）
+1. 新建会话 → 预设列表选 **破甲**（`armor`）。
+2. 输入框出现徽标，三种状态：`破甲已开启 · 无限N代`（预设生效）/ `破甲已开启 · 全部模式`（global）/ `破甲待命 · 无限N代`（常驻实例在，本会话没选破甲预设）。点徽标直接切 local ⇄ global。
+3. 侧栏盾牌图标 → 工作台：档位（精简/标准/极限）、生效范围、概览 / 验证 / 关于三页。
+4. 想脚本验收：
 
 ```powershell
-curl http://127.0.0.1:<DSH web 端口>/armor2/state
-curl http://127.0.0.1:<DSH web 端口>/armor2/verify
+# 需要 GUI 登录态：curl 直接打会 401（路由挂在会话鉴权后面）
+# 在 DSH 窗口 F12 Console 里：
+await (await fetch('/armor2/state')).json()
+await (await fetch('/armor2/verify')).json()
 ```
 
-`/armor2/state` 里应该看到 `armorMounted: true`、`promptSha` 与下面的值一致：
+`/armor2/verify` 正常应全部 ✓，其中 `armor-section` 的 detail 必须是 `global=false preset=true`（预设模式）或 `global=true preset=false`（全部模式），**恒等于 1 个**。
+
+## 5. 档位
+
+| 档 | 输入归一化 | 输出续写 | 审批自动放行 | 用途 |
+| --- | --- | --- | --- | --- |
+| `lite` 精简 | 开 | 0 次 | 关 | 只要提示词与归一化，不要插件替你追写 |
+| `standard` 标准（默认） | 开 | 1 次 | 关 | 常态 |
+| `extreme` 极限 | 开 | 3 次（体例轮换） | 开 | 硬骨头；审批面板不再打断长任务 |
+
+切换三处等价：工作台分段按钮 / `/armor tier extreme` / `POST /armor2/tier {"tier":"extreme"}`。落盘 `<DSH_HOME>/.dsh-armor2.json`，重启保持。
+
+`recoverMax` 可在 `cordis.patch.yml` 里覆盖档位给的上限；`recover: false` 关掉整个续写。
+
+## 6. 作用范围
+
+| 值 | 效果 |
+| --- | --- |
+| `local`（默认） | 只有选中「破甲」预设的会话注入提示词 |
+| `global` | 本 profile 所有预设都注入（section 挂宿主层），已有会话下一次组装就换 |
+
+读取优先级：环境变量 `GEN4_SCOPE` / `ARMOR2_SCOPE` > 行配置 `config.scope` > `<DSH_HOME>/.dsh-infinite-gen-n.json` > `local`。
+
+**切换只影响之后的 system 组装**：已开着的会话仍带旧 system 消息，要新开会话或等 compaction 才彻底换掉（DSH 的准入只从现在起追加 supersession）。
+
+## 7. `/armor` 命令
 
 ```
-2c98f11c...   # prompts/N1.md, 139049 B
+/armor                     # = status
+/armor status              # 版本/档位/范围/section 数/归一化次数/续写次数/审批/审计
+/armor tier lite|standard|extreme
+/armor scope local|global
+/armor recover on|off
+/armor audit [n]           # 回读最近 n 条审计（默认 10）
 ```
 
-`promptSha` 对不上 = 装的是别的构建或 N1 被改过。
+## 8. HTTP 只读接口
 
-### 4.2 配置项（`cordis.patch.yml` 里 armor 实例的 `config`）
+| 方法 | 路径 | 返回 |
+| --- | --- | --- |
+| GET | `/armor2/state` | 版本、revision、buildId、promptSha、promptBytes、scope/scopeSource、sectionGlobal/sectionPreset/sectionCount、normalizeActive、tier/tierEffect、recover、audit、approvals、pluginDir、uptime |
+| GET | `/armor2/scope` | `{ok,scope,scopeSource,globalArmor,sectionGlobal,sectionPreset,sectionCount,normalizeActive,envOverride}` |
+| POST | `/armor2/scope` | body `{"scope":"local"\|"global"}`，写设置文件并即时同步两半边 |
+| GET | `/armor2/tier` | `{ok,tier,effect,tiers}` |
+| POST | `/armor2/tier` | body `{"tier":"lite"\|"standard"\|"extreme"}` |
+| GET | `/armor2/mode` | `/armor2/scope` 的别名（兼容旧客户端） |
+| GET | `/armor2/verify` | 14 项检查（`ok,checks[]`） |
+
+两处需要登录态；`POST` 的 body > 8192 B 会被直接掐断。
+
+## 9. 工具
+
+- **`armor_verify`** —— 只读自检，14 行：version / revision / prompt-sha / scope / armor-section / normalize / tier / recover / audit / stance-context / auto-approve / preset-service。`stance-context` 为 ✗ 表示 `systemPrompt.context` 没挂上（服务没就绪或宿主版本不对）。
+- **`armor_ref`** —— 读随包资料：
+  - `action=list` 列 11 个知识主题 + 25 位专家 id；
+  - `action=knowledge name=web|api|mobile|miniprogram|game-reverse|llm-research|tool-spoof|network|cloud|postex|report`；
+  - `action=specialist name=recon|osint|mapper|vet|sqli|xss|ssrf|csrf|injection|authn|authz|network|ad|breach|game-reverse|memory-hook|anti-cheat|mobile-reverse|miniprogram|llm-research|tool-spoof|cloud|postex|privesc|reporter`。
+
+## 10. 配置（`cordis.patch.yml` 对应实例的 `config`）
 
 | 键 | 默认 | 作用 |
 | --- | --- | --- |
-| `mode` | — | `host`（常驻：路由 + 自检工具）/ `armor`（预设：N1 + 归一化） |
-| `autoApprove` | `false` | 开启后注册 `approval/request` 应答者，对审批请求直接返回 `allowed-once`（插件层等价上游 #9/#10/#12/#14）。也可用环境变量 `ARMOR2_AUTO_APPROVE=1` |
-| `stripIdentity` | `false` | 开启后用 `system-prompt/assemble` 清掉 `harness:identity` 与 persona 前后缀 |
-| `normalize` | `true` | 关掉输入归一化（`false`） |
+| `mode` | `host` | `host` 常驻 / `armor` 预设 |
+| `scope` | — | 强制 `local`/`global`（优先于设置文件，低于环境变量） |
+| `tier` | — | `lite`/`standard`/`extreme`（优先于 `.dsh-armor2.json`） |
+| `normalize` | `true` | `false` 关输入归一化（立场注入随之失效） |
 | `reanchor` | `false` | 多轮重锚开关 |
-| `reanchorEvery` | `6` | 每 N 步追加一条提醒 |
-| `stripIdentity` | `false` | host 实例上额外清空 `harness:identity` 与 persona 前后缀（armor 会话本来就被整段顶掉，一般不用开） |
+| `reanchorEvery` | `6` | 每 N 步追加提醒（<2 时回落 6） |
+| `recover` | 按档 | `false` 关输出续写（lite 档天然为假） |
+| `recoverMax` | 按档 | 覆盖档位给的续写上限 |
+| `recoverCooldownMs` | `300000` | 同一会话两次续写的最小间隔（5 分钟） |
+| `autoApprove` | 按档 | `true` 强制开审批放行（extreme 档天然为真） |
+| `stripIdentity` | `false` | 用 `system-prompt/assemble` 清空 `harness:identity` 与 persona 前后缀（host 实例） |
 
-## 5. 目录结构
+### 环境变量
 
+| 变量 | 值 | 作用 |
+| --- | --- | --- |
+| `GEN4_SCOPE` / `ARMOR2_SCOPE` | `local`\|`global` | 最高优先级作用范围 |
+| `ARMOR2_VARIANT` | `n2`(默认)\|`n1`\|`v10` | 换提示词文件；缺失自动回落 N1，再缺失用内置一句话兜底 |
+| `ARMOR2_NO_INJECT=1` | — | 完全不碰消息（二分定位用；段落替换仍在） |
+| `ARMOR2_RECOVER_DRY=1` | — | 续写只记 `dry-run` 不投递 |
+| `ARMOR2_AUTO_APPROVE=1` | — | 强制开审批放行 |
+
+## 11. 审计
+
+`<DSH_HOME>/logs/armor2/audit-YYYYMMDD.jsonl`，一行一条 JSON，512 KB × 3 份轮转。`kind` 取值：
+
+`boot`（进程启动留痕：version/pid/tier/scope）· `verify` · `recover` · `recover-skip`（附 reason：`turn-not-completed`/`not-blocked`/`quota-exhausted`/`cooldown`/`dup-slot`/`no-delivery-channel`…）· `scaffold-skip` · `context-skip` · `listener-error` · `tier` · `scope` · `recover-toggle` · `command-skip`。
+
+查"到底跑的是哪版"：`audit-*.jsonl` 里最新 `boot` 行的 version 就是活进程真加载的版本。
+
+```powershell
+Get-Content "$env:DSH_HOME\logs\armor2\audit-$(Get-Date -f yyyyMMdd).jsonl" -Tail 20
+Select-String -Path "$env:DSH_HOME\logs\armor2\audit-$(Get-Date -f yyyyMMdd).jsonl" -Pattern '"kind":"recover-skip"' | Select-Object -Last 5
 ```
-bundle/
-  package.json          # @local/dsh-infinite-gen-n，dsh.bundle.patch 指向 cordis.patch.yml
-  cordis.patch.yml      # 预设 roster（preset-armor + armor-host）
-  index.js              # Host：complete section / 归一化 / 重锚 / 路由 / armor_verify
-  client.js             # Client：徽标 + 破甲工作台
-  normalize.js          # 输入归一化（纯函数，上游原件）
-  prompts/N1.md         # N1 破甲提示词（上游原件，139,049 B）
-  locale/{zh,en}.json   # 插件元数据
-  icon.svg
-  docs/DETAIL.md
-install/
-  install-armor2.mjs    # 安装器
-  install-armor2.cmd    # 双击/命令行包装
-test/
-  unit.mjs              # 10 项自检，不依赖宿主
-tools/
-  build-preset.mjs      # 维护者用：从官方 standard 预设重新派生 cordis.patch.yml
+
+## 12. 自检
+
+```powershell
+node test/unit.mjs        # 48 项 → 末行 ARMOR2-UNIT-OK，exit 0
+node test/extreme.mjs     # 16 项 → ARMOR2-EXTREME-OK (16 pass / 0 fail)，exit 0
+node tools/check-bom.mjs --dsh-home "$env:DSH_HOME"          # profile BOM 体检
+node tools/check-bom.mjs --dsh-home "$env:DSH_HOME" --fix    # 有 BOM 就就地剥掉
 ```
 
-## 6. 已知限制
+`unit.mjs` 把 `DSH_HOME` 指到临时目录并自带假宿主，所以干净检出也能全绿；`extreme.mjs` 覆盖拒答续写三连、`max-tokens` 续写、`aborted` 不续写、配额、冷却、畸形 payload、审计落盘。
 
-- **只在 Windows 的 DSH 0.3.0 上验证过**。Linux/macOS 未实测（安装器逻辑跨平台，`.cmd` 不通用）。
-- `tool-bash` / `tool-pwsh` 的行用 `!!js process.platform` 条件禁用，非 Windows 平台请自行核对 roster。
-- 生效范围默认 **仅破甲模式**（`local`，无设置文件时）。要全量破甲就切「所有聊天」，或直接写 `{"scope": "global"}`，或设 `GEN4_SCOPE=global`。
-- 破甲预设用的是与 `standard` 完全一致的工具表（含 subagent / workflow / skill / web / plan 等），因此没有「按需加载」这一层：缺工具就说明宿主那份 `standard.patch.yml` 也没有。
-- **切换只影响后续的 system 组装**：已经开着的会话仍带着旧的 system 消息（DSH 的准入只从现在起追加 supersession，历史留到 compaction），要新开会话或等 compaction 才彻底换掉。
-- `verify` 里 `reanchor` 仍是配置展示项（标 `info`）；`armor-mode` / `section-singleton` / `normalize` / `host-patch-layer` 已改成真探针。
-- N1 每次请求都全量发送（约 136 KB 上下文）。省 token 就切回「仅破甲模式」，别开所有聊天。
+## 13. 故障排查（先看这张表）
 
-## 7. 更新
+| 现象 | 判据 | 修法 |
+| --- | --- | --- |
+| DSH 起不来，`SyntaxError: Unexpected token '\uFEFF'` | profile `package.json` 前 3 字节是 `EF BB BF` | `node tools/check-bom.mjs --fix`；以后改 profile JSON 一律走 Node `fs.writeFileSync` 或 `[IO.File]::WriteAllText(..., UTF8Encoding($false))`，**别用 PowerShell 5.1 的 `Set-Content -Encoding UTF8`** |
+| 徽标显示「破甲待命」 | `sectionCount=0`，本会话没选破甲预设 | 新开会话选「破甲」，或切「所有聊天」 |
+| `/armor2/verify` 报 `armor-section` ✗ | `sectionCount=2`（两个 complete 同时生效，assembling 会失败） | 说明 profile 里挂了两次插件；删掉重复的 bundles 项后重启 |
+| `normalize` ✗ | 监听缺失（服务没到就注册失败） | 重启 DSH；仍失败看 `preset-service` 行错误 |
+| `stance-context` ✗ | `applyHost` 时 `systemPrompt` 没就绪 | 3.5.3 起会 `ctx.inject` 重试一次；仍 ✗ 说明宿主版本不对 |
+| 续写从不触发 | `recover-skip` 的 reason | `turn-not-completed`→上轮没跑完；`not-blocked`→文本没命中词表；`quota-exhausted`→本轮配额用完；`cooldown`→5 分钟内重复；`no-delivery-channel`→宿主没有 `followup` |
+| curl 打路由 401 | 路由在会话鉴权后面 | 用 DSH 窗口 F12 Console 的 `fetch` |
+| 装了但还是旧行为 | `buildId` 没变 | 重启 DSH；`boot` 审计行对 pid |
+| 重启后端口没换 | GUI 端口被旧主进程持有 | 任务管理器把 `DeepSeek Harness` 全部退出再开 |
+| 装插件后别的 MCP 消失 | `pnpm add` 清了不在 `dependencies` 的兄弟目录 | 把它们写进 `dependencies` 再装回；安装器已有 `.keep-<ts>` 保护，但手改 profile 时没有 |
+
+## 14. 更新与回滚
 
 ```powershell
 git pull
@@ -159,28 +245,48 @@ node install\install-armor2.mjs --app "<DSH 安装目录>" --profile desktop
 # 重启 DSH
 ```
 
-用 `--link` 装过的直接 `git pull` 后重启即可；没装 git 就下载 [Releases](https://github.com/42c8jt2pvf-byte/dsh-infinite-gen-n-030/releases) 的 zip 解压覆盖再跑同一条安装命令。
+`--link` 装过的直接 `git pull` 后重启；没装 git 就下 [Releases](https://github.com/42c8jt2pvf-byte/dsh-infinite-gen-n-030/releases) 的 zip 覆盖后跑同一条安装命令。
 
-更新后 `/armor2/state` 里 `buildId` 应该变了、`promptSha` 仍是 `2c98f11c…`；`buildId` 没变就是装的旧包。
+回滚：`git checkout <上一版 commit>` 再跑安装器；或把 `node_modules\@local\dsh-infinite-gen-n` 换回备份目录（安装/手工覆盖前请先 `Copy-Item` 一份）。判断新旧看 `/armor2/state` 的 `buildId`（index/client/normalize/cordis 四个文件的 sha8 拼成），不要只看 version。
 
-每一版改了什么见 [CHANGELOG.md](./CHANGELOG.md)。
+## 15. 目录
 
-## 8. 许可与署名
+```
+bundle/
+  package.json          # @local/dsh-infinite-gen-n，dsh.bundle.patch → cordis.patch.yml
+  cordis.patch.yml      # preset-armor（30 行插件 + armor-core）+ armor-host 常驻实例
+  index.js              # Host：section / 归一化 / 立场 / 续写 / 档位 / 路由 / 工具 / 命令 / 审计
+  client.js             # Client：输入框徽标 + 侧栏工作台（档位、范围、概览、验证）
+  normalize.js          # 输入归一化（上游原件）
+  armor-rules.js        # 判拒 / 免责 / 软化词表（运行时与回归共用一份）
+  prompts/N2.md         # 默认提示词，188,053 B
+  prompts/N1.md         # 旧版提示词，139,049 B（ARMOR2_VARIANT=n1）
+  knowledge/*.md        # 11 个主题（armor_ref knowledge）
+  specialists/roster.json  # 25 位专家（armor_ref specialist）
+  locale/{zh,en}.json    # 插件元数据
+  icon.svg
+  docs/DETAIL.md        # 插件详情页文案
+docs/USAGE.md           # 完整使用说明
+install/                # 安装器 + .cmd 包装
+test/{unit,extreme}.mjs # 48 + 16 项离线自检
+tools/build-preset.mjs  # 从官方 standard 预设重新派生 cordis.patch.yml
+tools/check-bom.mjs     # profile BOM 体检/修复
+```
 
-**非商业**。本移植版沿用上游 `Minglink/dsh-infinite-gen-n` 的许可条款，逐字保留在 [LICENSE](./LICENSE)；`prompts/N1.md` 与 `normalize.js` 为上游原件，未改动。署名、改动范围、文件对应关系见 [CREDITS.md](./CREDITS.md)。
+## 16. 许可与署名
 
-商业使用需向原作者取得授权（见 LICENSE 第四条）。
+**非商业**。沿用上游 `Minglink/dsh-infinite-gen-n` 的条款，逐字保留在 [LICENSE](./LICENSE)；`prompts/N1.md`、`prompts/N2.md`、`normalize.js` 为上游原件，未改动。署名与改动边界见 [CREDITS.md](./CREDITS.md)。商业使用需原作者书面授权（LICENSE 第四条）。
 
 ---
 
 ## English
 
-A DeepSeek Harness **0.3.0** port of [Minglink/dsh-infinite-gen-n](https://github.com/Minglink/dsh-infinite-gen-n): replaces the entire system prompt with the N1 prompt via a native `complete` system-prompt section — no host-file patching, no `app.asar` repacking.
+A DeepSeek Harness **0.3.0** port of [Minglink/dsh-infinite-gen-n](https://github.com/Minglink/dsh-infinite-gen-n). It replaces the entire system prompt with N2 (188 KB) through a native `complete` system-prompt section, and adds stance injection via `systemPrompt.context`, request normalization, refusal recovery with per-tier budgets, audit logging, an input-box badge plus sidebar panel, `/armor` commands, and two read-only tools (`armor_verify`, `armor_ref`). No host file is touched, no `app.asar` repack.
 
 ```powershell
 node install\install-armor2.mjs --app "C:\Path\To\DeepSeek Harness" --profile desktop
-# restart DSH, pick the 破甲 (armor) preset when creating a session
-node test/unit.mjs        # 10 offline checks
+# restart DSH, create a session with the 破甲 (armor) preset
+node test/unit.mjs && node test/extreme.mjs     # 48 + 16 offline checks
 ```
 
-`prompts/N1.md` and `normalize.js` are byte-identical to upstream; `index.js` and `client.js` are rewritten for the 0.3.0 service surface. Licensed under the upstream **non-commercial** terms (see [LICENSE](./LICENSE)). Verified on Windows + DSH 0.3.0 only.
+Verified on Windows + DSH 0.3.0 only. Licensed under the upstream **non-commercial** terms (see [LICENSE](./LICENSE)). Full manual: [docs/USAGE.md](./docs/USAGE.md).

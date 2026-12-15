@@ -1,5 +1,16 @@
 # 更新日志
 
+## docs — 2026-12-15 · 文档化发布（代码未变，buildId 不变）
+
+v3.0→3.5.3 这一串改的是行为（档位、续写、立场通道、审计、boot 留痕），但 README 还停在 v2.0.0 的界面描述。这次把文档补齐，代码一行未动：
+
+- **README 重写**：16 节，覆盖档位/范围/命令/路由/工具/配置/环境变量/审计/自检/排障全表，英文段同步。
+- **`docs/USAGE.md` 新增**：命令题式使用说明——前置条件、安装（干跑/正式/读回）、首次验收（徽标三态、verify 14 行、armor_verify 期望输出）、日常操作、归一化与立场、续写触发条件与词表、审计字段表、随包资料、提示词变体、配置全表、8 类关键失败点与绕法、更新回滚卸载、二次开发、已知限制、14 项验收对账表。
+- **`bundle/docs/DETAIL.md` 同步**：插件详情页文案从"2.0.0 + N1"改到 3.5.3 + N2 + 档位 + 工具。
+- **`tools/check-bom.mjs` 新增**：profile/home 的 UTF-8 BOM 体检与修复。本机 12-15 15:21 有写入方用 PowerShell 5.1 `Set-Content -Encoding UTF8` 把 `profiles/desktop/{package.json,cordis.patch.yml}` 与 `.dsh-armor2.json` 同时写成带 BOM，DSH 启动 `JSON.parse` 直接崩（1882 B → 剥掉后 1879 B）。工具扫 home 根 json、`state/`、`storages/`、`profiles/*`（含 cordis patch 的 yml），`--fix` 原子剥离并回读，`.json` 顺手验可解析。
+
+自检：unit 48 + extreme 16 仍全绿（`ARMOR2-UNIT-OK` / `ARMOR2-EXTREME-OK`）。
+
 ## v3.5.3 — 2026-12-15 · stance context 等 systemPrompt 注入后再注册
 
 3.5.2 真机报 `context-skip: systemPrompt-context-missing`：`applyHost` 执行时 `systemPrompt` 服务还没就绪，抢跑一次就把通道判死。
