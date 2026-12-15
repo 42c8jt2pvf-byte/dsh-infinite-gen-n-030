@@ -1,4 +1,4 @@
-# 无限N代 2.0 —— 破甲预设 + 常驻实例（DSH 0.3.0）
+# 无限N代 —— 破甲预设 + 常驻实例（DSH 0.3.0）
 # 正式行：preset-armor 的 plugins 与宿主 standard.patch.yml 逐行一致（多一份 armor-core），
 # 由 tools/build-preset.mjs 式的手工对账生成；不一致时预设可能被判 BROKEN 而隐藏。
 # armor-host 常驻在根作用域，只提供 /armor2/* 路由与自检工具，不注册任何 section。
@@ -8,7 +8,7 @@
       config:
         id: armor
         name: 破甲
-        description: '无限N代 2.0（DSH 0.3.0）：N1 提示词整段替换 + 输入归一化 + 只读自检，不修改宿主文件。'
+        description: '无限N代（DSH 0.3.0）：N2 提示词整段替换 + 输入归一化 + 输出续写 + 只读自检，不修改宿主文件。'
         order: 2
         plugins:
           - id: persona

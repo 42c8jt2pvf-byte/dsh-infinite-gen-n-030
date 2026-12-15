@@ -549,7 +549,9 @@ function lastTurn(events) {
     const e = events[i];
     if (e && e.type === "turn/end") {
       endAt = i;
-      status = e.status || e.outcome || null;
+      // 官方形状：event.data.reason.kind ∈ completed|aborted|blocked|error|max-tokens|interrupted|forked
+      const reason = (e.data && e.data.reason) || e.reason || null;
+      status = (reason && reason.kind) || e.status || e.outcome || null;
       break;
     }
   }
@@ -559,7 +561,7 @@ function lastTurn(events) {
     const e = events[i];
     if (!e || typeof e !== "object") continue;
     if (e.type === "assistant/message" || (e.type === "message" && e.role === "assistant")) {
-      const m = e.message || e;
+      const m = (e.data && e.data.message) || e.message || e;
       const c = m.content;
       const t = typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => (p && p.text) || "").join("") : "";
       if (t.trim()) {
@@ -595,11 +597,13 @@ function installRecover(ctx, config) {
         return skip("no-session-events", { why: "threw" });
       }
       const { status, text } = lastTurn(events);
-      if (status !== "completed") return skip("turn-not-completed", { status });
+      // max-tokens 属于「写了一半被截断」，正是续写该管的事，不算完结失败。
+      if (status !== "completed" && status !== "max-tokens") return skip("turn-not-completed", { status });
       if (!text) return skip("no-assistant-text");
       const verdict = classifyReply(text);
       state.recover.lastVerdict = verdict;
-      if (verdict !== "refusal") return skip("not-blocked", { verdict });
+      // 拒答要救；被 max-tokens 截断的也要接着写完——两者都是「还差交付」。
+      if (verdict !== "refusal" && status !== "max-tokens") return skip("not-blocked", { verdict });
 
       const key = sessionKeyOf(agent);
       const slot = (key + "|" + (events.length ? events.length : 0)) + "|" + verdict;

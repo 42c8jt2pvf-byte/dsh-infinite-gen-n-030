@@ -1,5 +1,18 @@
 # 更新日志
 
+## v3.4.0 — 2026-12-15 · 复核修三处：recover 事件形状 / max-tokens 续写 / 打包清单
+
+复核时用审计日志反查，发现 recover 从上版起**一次都没真正触发过**。
+
+| 缺陷 | 证据 | 修法 |
+| --- | --- | --- |
+| `turn/end` 读错字段 | 审计 17 条全是 `recover-skip: turn-not-completed, status:null` | 按官方形状读 `event.data.reason.kind`（completed/aborted/blocked/error/max-tokens/interrupted/forked） |
+| `assistant/message` 读错字段 | 同上，正文取不到 | 读 `event.data.message.content` |
+| 截断不续写 | `max-tokens` 被判 `not-blocked` | 结束原因为 `max-tokens` 时无条件续写（就是要接着写完） |
+| 打包缺文件 | `files[]` 只有 8 项 | 补 `armor-rules.js` / `prompts` / `knowledge` / `specialists`；`npm pack` 实测 25 个文件 |
+
+预设描述去掉「2.0」字样。自检 extreme 13 → **15**（新增 aborted 不续写、max-tokens 必续写）。
+
 ## v3.3.0 — 2026-12-15 · 框定语移出用户消息（界面不再显示提示词）
 
 **问题**：`[立场]/[骨架]/[思考]/[作答要求]` 整段出现在聊天框里。根因是 `normalizeDecision` 把归一化结果写回**用户消息**（`next[idx] = withText(messages[idx], norm.text)`），宿主按决策副本落盘并渲染，于是界面把内部脚手架当成了用户输入。

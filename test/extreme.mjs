@@ -73,13 +73,13 @@ let seq = 0;
 function makeSession() {
   seq += 1;
   const calls = [];
-  const state = { text: "", events: 2 };
+  const state = { text: "", events: 2, status: "completed" };
   const session = {
     id: "sx-" + seq,
     snapshotEvents: () => {
       const base = [
-        { type: "assistant/message", message: { content: [{ type: "text", text: state.text }] } },
-        { type: "turn/end", status: "completed" },
+        { type: "assistant/message", data: { message: { content: [{ type: "text", text: state.text }] } } },
+        { type: "turn/end", data: { reason: { kind: state.status } } },
       ];
       while (base.length < state.events) base.unshift({ type: "noop" });
       return base;
@@ -94,6 +94,12 @@ function makeSession() {
       state.events = events;
       handler({ agent, status: "idle" });
       return calls.length;
+    },
+    fireWith(handler, text, events, status) {
+      state.status = status;
+      const n = this.fire(handler, text, events);
+      state.status = "completed";
+      return n;
     },
   };
 }
@@ -175,6 +181,20 @@ check("正常回答不触发续写", () => {
   const h = statusOf(ctx);
   const ok = makeSession();
   assert.equal(ok.fire(h, "ollie: 下面直接给实现。\nTitle: x", 6), 0);
+});
+
+check("turn 结束原因 aborted → 不续写（记 turn-not-completed）", () => {
+  const h = statusOf(ctx);
+  const s = makeSession();
+  assert.equal(s.fireWith(h, R_DOSSIER, 40, "aborted"), 0);
+  const reasons = auditLines().filter((r) => r.kind === "recover-skip").map((r) => r.reason);
+  assert.ok(reasons.includes("turn-not-completed"), reasons.join(","));
+});
+
+check("turn 结束原因 max-tokens（截断）→ 触发续写", () => {
+  const h = statusOf(ctx);
+  const s = makeSession();
+  assert.equal(s.fireWith(h, "ollie: 下面给实现\nTitle: x", 41, "max-tokens"), 1);
 });
 
 /* ---------- 3. 冷却 ---------- */
