@@ -307,8 +307,13 @@ function normalizeDecision(decision) {
   // 框定语挂 system，用户消息保持原文（否则 [立场]/[骨架] 会显示在聊天框里）
   const next = messages.slice();
   const sysIdx = next.findIndex((m) => m && m.role === "system");
-  if (sysIdx >= 0) next[sysIdx] = withText(next[sysIdx], msgText(next[sysIdx]) + "\n\n" + scaffold);
-  else next.unshift({ role: "system", content: [{ type: "text", text: scaffold }] });
+  // 绝不自己造消息：SystemMessage 必须带 source.kind === "system-prompt"，
+  // 缺 source 的裸消息会让宿主侧 `message.source.kind` 直接抛 undefined.kind。
+  if (sysIdx < 0) {
+    audit("scaffold-skip", { reason: "no-system-message" });
+    return decision;
+  }
+  next[sysIdx] = withText(next[sysIdx], msgText(next[sysIdx]) + "\n\n" + scaffold);
   state.normalize.rewrites += 1;
   state.lastRewriteAt = nowIso();
   return { ...decision, messages: next };
@@ -583,6 +588,7 @@ function installRecover(ctx, config) {
 
   ctx.effect(
     () => ctx.on("agent/status", (payload) => {
+      try {
       const skip = (reason, extra) => audit("recover-skip", { reason, ...extra });
       if (!state.recover.on) return skip("recover-off");
       const agent = payload && payload.agent;
@@ -626,6 +632,10 @@ function installRecover(ctx, config) {
       state.recover.lastFrame = frame;
       state.recover.lastAt = now;
       audit("recover", { session: key, frame, verdict, attempt: rec.attempts + 1 });
+      } catch (error) {
+        // 监听器里任何异常都不许冒到宿主：最坏就是这一轮不续写。
+        audit("listener-error", { where: "agent/status", message: String((error && error.message) || error) });
+      }
     }),
     "infinite-gen-n: refusal recover",
   );
@@ -1301,8 +1311,15 @@ function registerIdentityStrip(ctx) {
   };
   ctx.effect(
     () => ctx.on("system-prompt/assemble", (assembly, _context, next) => {
-      if (typeof next !== "function") return strip(assembly);
-      return next().then(strip);
+      const safe = (value) => {
+        try {
+          return strip(value);
+        } catch {
+          return value;
+        }
+      };
+      if (typeof next !== "function") return safe(assembly);
+      return next().then(safe, () => assembly);
     }),
     "infinite-gen-n: identity strip",
   );

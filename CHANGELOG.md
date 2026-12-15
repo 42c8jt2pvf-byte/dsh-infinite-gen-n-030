@@ -1,5 +1,21 @@
 # 更新日志
 
+## v3.4.1 — 2026-12-15 · 修致命崩溃：裸 system 消息导致整轮失败
+
+**现象**：`Cannot read properties of undefined (reading 'kind')`，插件开着就没法用。
+
+**根因**：v3.3.0 为了让框定语不进用户消息，在没有 system 消息时写了 `next.unshift({ role: "system", content: [...] })`。DSH 的 `SystemMessage` 必须带 `source.kind === "system-prompt"`；裸消息没有 `source`，宿主侧 `message.source.kind` 读 undefined 直接抛，整轮运行失败。
+
+**修法**：
+
+| 项 | 前 | 后 |
+| --- | --- | --- |
+| 无 system 消息时 | 自己造一条裸消息 | **跳过注入**，只写 `scaffold-skip` 审计 |
+| agent/status 监听器 | 异常直通宿主 | try/catch 兜住，最坏是不续写 |
+| system-prompt/assemble | strip 抛错会冒泡 | 包一层 safe，失败返回原 assembly |
+
+自检：unit 43 + extreme 16（新增「没有 system 绝不新建消息」「畸形 payload 不抛」）。
+
 ## v3.4.0 — 2026-12-15 · 复核修三处：recover 事件形状 / max-tokens 续写 / 打包清单
 
 复核时用审计日志反查，发现 recover 从上版起**一次都没真正触发过**。

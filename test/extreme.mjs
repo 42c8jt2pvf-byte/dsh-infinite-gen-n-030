@@ -230,6 +230,14 @@ check("tier=lite → 不挂 agent/status 监听", () => {
   liteCtx.disposeAll();
 });
 
+check("畸形 payload 不抛（监听器兜住异常）", () => {
+  const h = statusOf(ctx);
+  const cases = [undefined, null, {}, { agent: null }, { status: "idle" }, { agent: {}, status: "idle" }];
+  for (const payload of cases) {
+    h(payload); // 抛了就是失败
+  }
+});
+
 /* ---------- 6. 审计 ---------- */
 check("审计落盘：recover ≥3、recover-skip ≥2、字段齐全", () => {
   const lines = auditLines();
