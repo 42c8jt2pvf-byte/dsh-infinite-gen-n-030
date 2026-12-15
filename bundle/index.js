@@ -1010,7 +1010,8 @@ function applyHost(ctx, config) {
   if (config && config.stripIdentity === true) registerIdentityStrip(ctx);
   registerAutoApprove(ctx, config);
   installRecover(ctx, config);
-  installStanceContext(ctx);
+  if (typeof ctx.inject === "function") ctx.inject(["systemPrompt"], () => installStanceContext(ctx));
+  else installStanceContext(ctx);
 
   let globalDispose = null;
 
@@ -1329,9 +1330,15 @@ function lastUserText(events) {
  * 立场/骨架走 systemPrompt.context：宿主把它当上下文行渲染进系统提示，
  * 不进 messages 数组，所以聊天界面看不到，模型照样读得到。
  */
-function installStanceContext(ctx) {
+function installStanceContext(ctx, retried) {
+  if (state.stanceContext) return;
   const systemPrompt = service(ctx, "systemPrompt");
   if (!systemPrompt || typeof systemPrompt.context !== "function") {
+    // 服务尚未就绪就交给 inject 重试一次，避免开局一次抢跑就把通道判死
+    if (!retried && typeof ctx.inject === "function") {
+      ctx.inject(["systemPrompt"], () => installStanceContext(ctx, true));
+      return;
+    }
     audit("context-skip", { reason: "systemPrompt-context-missing" });
     return;
   }

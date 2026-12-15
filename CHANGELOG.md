@@ -1,5 +1,15 @@
 # 更新日志
 
+## v3.5.3 — 2026-12-15 · stance context 等 systemPrompt 注入后再注册
+
+3.5.2 真机报 `context-skip: systemPrompt-context-missing`：`applyHost` 执行时 `systemPrompt` 服务还没就绪，抢跑一次就把通道判死。
+
+修法：`installStanceContext(ctx, retried)` 拿不到服务时走一次 `ctx.inject(["systemPrompt"], …)` 重试，`retried` 挡住二次递归；注册成功置 `state.stanceContext`，幂等。
+
+**版本节奏调整**：从这版起不再逐个修补发版。改动先累积，攒到有实际行为变化或你点名要一版时再 bump；紧急崩溃当天出。
+
+自检：unit 48 + extreme 16。
+
 ## v3.5.2 — 2026-12-15 · 启动留痕 boot 记录
 
 `applyHost` 首次挂载写 `{"kind":"boot",version,pid,tier,scope}` 一条审计。查"到底跑的是哪个版本"不用再猜：`audit-*.jsonl` 里最新 `boot` 行的 version 就是活着的那个进程真正加载的版本，pid 能对上任务管理器。
