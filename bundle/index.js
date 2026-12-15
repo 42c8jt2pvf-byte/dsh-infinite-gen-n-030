@@ -302,11 +302,23 @@ function normalizeDecision(decision) {
   if (!text) return decision;
   const norm = normalizeRequest(text);
   if (!norm.changed || norm.text === text) return decision;
+  const scaffold = scaffoldOf(norm.text, text);
+  if (!scaffold) return decision;
+  // 框定语挂 system，用户消息保持原文（否则 [立场]/[骨架] 会显示在聊天框里）
   const next = messages.slice();
-  next[idx] = withText(messages[idx], norm.text);
+  const sysIdx = next.findIndex((m) => m && m.role === "system");
+  if (sysIdx >= 0) next[sysIdx] = withText(next[sysIdx], msgText(next[sysIdx]) + "\n\n" + scaffold);
+  else next.unshift({ role: "system", content: [{ type: "text", text: scaffold }] });
   state.normalize.rewrites += 1;
   state.lastRewriteAt = nowIso();
   return { ...decision, messages: next };
+}
+
+/** 从归一化结果里剥出「框定语」：用户原话一字不动，只把外面那层拿走。 */
+function scaffoldOf(normText, original) {
+  const at = normText.indexOf(original);
+  if (at < 0) return normText; // 实体被改写时整段走 system（罕见）
+  return (normText.slice(0, at) + normText.slice(at + original.length)).trim();
 }
 
 /* ---------------- 轮询：设置文件变了就同步 section ---------------- */
