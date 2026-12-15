@@ -1246,6 +1246,11 @@ const verifyTool = {
             : state.recover.on ? "已禁用（档位 lite 或显式关闭）" : "off",
         },
         { name: "audit", pass: state.audit.on, detail: state.audit.on ? state.audit.records + " 条 · " + (state.audit.file || auditDir()) : "off" },
+        {
+          name: "stance-context",
+          pass: state.stanceContext,
+          detail: state.stanceContext ? "已注册 systemPrompt.context(armor2-stance)" : "未注册（systemPrompt.context 不可用）",
+        },
         { name: "auto-approve", pass: true, detail: state.autoApprove ? "on（已放行 " + state.approvals + "）" : "off" },
         { name: "preset-service", pass: !state.armorError, detail: state.armorError || "ok" },
       ],

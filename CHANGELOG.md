@@ -1,5 +1,9 @@
 # 更新日志
 
+## v3.5.1 — 2026-12-15 · 自检补 stance-context 一行
+
+`armor_verify` 增加 `stance-context`：注册成功为 pass，否则写明 `systemPrompt.context` 不可用。重启后一眼确认新通道是否挂上。
+
 ## v3.5.0 — 2026-12-15 · 立场改走 systemPrompt.context（真正生效的注入通道）
 
 重启后审计出现 `scaffold-skip: no-system-message`，说明**真实 DSH 的 `agent/pre-step` 决策里根本没有 system 消息**。也就是说 3.3.0–3.4.2 把框定语往 system 上挂的那条路，在真机上一次都没执行过——只有测试桩里"有"。
