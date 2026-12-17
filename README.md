@@ -2,7 +2,7 @@
 
 **把 DeepSeek Harness (DSH) 的系统提示整段换成破甲提示词的插件。** 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换，再加输入归一化、立场注入、输出续写、档位、审计和一整套只读自检。
 
-当前版本 **3.9.2**（revision `20261218-genn2-053-host-audit-fixes`）。
+当前版本 **3.10.0**（revision `20261218-genn2-054-ui-workbench-audit`）。
 
 ## 宿主要求
 
@@ -129,7 +129,8 @@ pnpm remove @local/dsh-infinite-gen-n
 
 1. 新建会话 → 预设列表选 **破甲**（`armor`）。
 2. 输入框出现徽标，三种状态：`破甲已开启 · 无限N代`（预设生效）/ `破甲已开启 · 全部模式`（global）/ `破甲待命 · 无限N代`（常驻实例在，本会话没选破甲预设）。点徽标直接切 local ⇄ global。
-3. 侧栏盾牌图标 → 工作台：档位（正常/精简/标准/极限）、生效范围、概览 / 验证 / 关于三页。
+3. 侧栏盾牌图标 → 工作台：档位（正常/精简/标准/极限）、生效范围、概览 / 验证 / 审计 / 关于四页；
+   会话视图里另有一条常驻「破甲」栏（状态灯 + 档位快切 + 范围快切 + 异常数），不用切侧栏。
 4. 想脚本验收：
 
 ```powershell
@@ -186,7 +187,8 @@ await (await fetch('/armor2/verify')).json()
 | GET | `/armor2/tier` | `{ok,tier,effect,tiers}` |
 | POST | `/armor2/tier` | body `{"tier":"off"\|"lite"\|"standard"\|"extreme"}` |
 | GET | `/armor2/mode` | `/armor2/scope` 的别名（兼容旧客户端） |
-| GET | `/armor2/verify` | 14 项检查（`ok,checks[]`） |
+| GET | `/armor2/verify` | 17 项检查（`ok,checks[]`），含 `commands-service` / `stance-context` / `frame-channel` |
+| GET | `/armor2/audit` | `{ok,file,lines[]}`：今日审计末尾 n 条（query `?n=` 取 1–200，默认 30），坏行降级成 `{kind:"unparsed",raw}` |
 
 两处需要登录态；`POST` 的 body > 8192 B 会被直接掐断。
 

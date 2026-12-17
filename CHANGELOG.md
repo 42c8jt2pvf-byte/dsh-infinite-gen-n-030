@@ -1,5 +1,57 @@
 # 更新日志
 
+## v3.10.0 — 2026-12-18 · 界面重做：会话内常驻条 + 健康摘要 + 审计页
+
+参考同工作区上一代 `dsh-infinite-gen-5`（client.js 320 KB、4 个 slot、8 个功能页）的结构，
+把它真正有用的三件事搬到 armor2，其余不搬（那是逆向工具工作台，与破甲无关）。
+
+### 一、新增 `conversation.view`：会话里就有状态条
+
+上一代最值得抄的一点：**入口在会话里，不在侧栏**。armor2 原来只有侧栏三页，想知道状态得切走。
+
+现在多一个 `conversation.view`（id `armor2-view`，order 30，标签「破甲」）：
+状态灯 + 版本 + 四档快切 + 「改为所有聊天 / 改为仅破甲」+ 异常数 + 异常名。
+点档位直接 POST `/armor2/tier`，点范围直接 POST `/armor2/scope`，成功即广播刷新所有面板。
+
+slot 从 3 个变 4 个：`conversation.input.dock`(60) / `sidebar.panellist`(40) / `main` / `conversation.view`(30)。
+
+### 二、工作台从三页变四页，验证页会分组排序
+
+- **概览**：顶部加健康摘要条（`data-armor-health` = ok/warn/bad）——「N 异常 / 通过 X / 信息 Y / 共 Z」，异常项名字直接列出来；
+  13 张平铺卡改成四组：身份 / 注入通道 / 服务接缝 / 行为。
+- **验证**：按名字分四组（提示词 / 注入通道 / 服务接缝 / 行为），组内**失败项永远排最前**，
+  带「重新自检」按钮与「N 秒前」，detail 红字显示原因。
+- **审计**（新页）：读 `/armor2/audit`，最近 40 条倒序，`时间 · kind 徽标 · 摘要（reason/n/tier/scope/via/attempts）`；
+  skip/error 类 kind 用红底徽标，8 秒轮询 + 手动刷新。
+- **关于**：补一张「四条注入通道各自的失效表现」表（section / context / pre-step / messages.system）。
+
+### 三、后端补三件事，界面才有真数据可显示
+
+1. `/armor2/state` 增加 `stance` / `stanceContext` / `scaffold` / `commands` —— 界面不再只能看到版本号，
+   能看到立场行注入次数、框定语承载轮数、`/armor` 命令是否真的注册上。
+2. `/armor2/verify` 从 14 项变 **17 项**，加 `commands-service`（是否注册成功、尝试几次）、
+   `stance-context`（注入 N 次 / 含框定语 M 次）、`frame-channel`（说明 messages 通道结构性不可用）。
+3. 新增只读路由 `/armor2/audit?n=1..200`（默认 30），返回 `{ok,file,lines[]}`，坏行降级成 `{kind:"unparsed",raw}` 不抛。
+
+### 四、判据跟着长：client-runtime 14 → 21 项
+
+新代码没有守护就是下一次漂移。新增 7 条：
+常驻条渲染 `data-armor-view` 与版本 · 常驻条把 1 条失败数成「1 项异常」并列出名字 ·
+常驻条点档位 → POST 参数正确 · 健康摘要在有失败时 `data-armor-health="bad"` 且列名 ·
+工作台有「审计」页且能切 · 审计页渲染 `kind` 与 `reason`。
+
+测试桩补了 `fetchDefaults`（按路径兜底），否则工作台多组件各自取数时「队列空就抛」会让断言假红；
+默认空表 ⇒ 既有断言的「队列空就抛」行为不变。
+
+### 五、同步记录
+
+- `bundle/package.json` → `3.10.0`；REVISION → `20261218-genn2-054-ui-workbench-audit`
+- `bundle/index.js` → 86,574 B · `ff7bd7f7999c2a5e228796c73d492ee33ea945eb74b5de010ff9ad6dd0814382`
+- `bundle/client.js` → 31,957 B · `434945cfe41961341c50c5e80663e25424e95f3f66ce01a169b83283e60bc281`
+- `releases/v3.10.0/local-dsh-infinite-gen-n-3.10.0.tgz` · 216,921 B · 24 文件（`v3.9.2` 已 prune）
+- 装态重解包：`3.10.0` / index 86,574 B / client 31,957 B / `PARITY-OK`
+- 25 套判据全绿
+
 ## v3.9.2 — 2026-12-18 · 宿主兼容审计：修三个静默降级点，加 26 条契约判据
 
 起因：装态 3.9.1 跑起来表面正常，翻 audit 台账才发现两处**静默**降级——不报错、不崩、功能少一块。

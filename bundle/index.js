@@ -58,7 +58,7 @@ try {
 }
 
 const PROMPT_SHA = createHash("sha256").update(PROMPT).digest("hex");
-const REVISION = "20261218-genn2-053-host-audit-fixes";
+const REVISION = "20261218-genn2-054-ui-workbench-audit";
 
 /** 两个装载形态各用一个独立的 section 名：DSH 的 assembly 里名字重复会直接抛错，
  *  且「多于一个生效的 complete section」会让整个 assembly 失败。 */
@@ -1371,6 +1371,11 @@ function createRoutes(ctx, config) {
       audit: state.audit,
       tier: state.tier,
       tierEffect: TIER_EFFECT[state.tier],
+      // 面板要看的是「服务到底接上没有」，不是只有版本号
+      stance: state.stance,
+      stanceContext: state.stanceContext,
+      scaffold: state.scaffold,
+      commands: state.commands,
       pluginDir: PLUGIN_DIR,
       startedAt: state.startedAt,
       uptimeSeconds: Math.round((Date.now() - Date.parse(state.startedAt)) / 1000),
@@ -1439,6 +1444,27 @@ function createRoutes(ctx, config) {
         detail: state.toolsError || "tools 可用",
       },
       {
+        name: "commands-service",
+        pass: Boolean(state.commands.registered),
+        info: !state.commands.registered && !state.commands.error,
+        detail: state.commands.registered
+          ? "/armor 已注册（尝试 " + state.commands.attempts + " 次）"
+          : (state.commands.error || "尚未尝试（等 commands 服务就绪）"),
+      },
+      {
+        name: "stance-context",
+        pass: Boolean(state.stanceContext),
+        detail: state.stanceContext
+          ? "armor2-stance 已注册 · 注入 " + state.stance.injected + " 次（含框定语 " + state.stance.wrapper + " 次）"
+          : "systemPrompt.context 不可用，立场行不注入",
+      },
+      {
+        name: "frame-channel",
+        pass: true,
+        info: true,
+        detail: "框定语走 systemPrompt.context；messages 通道结构性不可用（已计入 " + state.scaffold.queued + " 轮）",
+      },
+      {
         name: "host-patch-layer",
         pass: !PLUGIN_DIR.includes("app.asar"),
         detail: "插件只在 profile：" + PLUGIN_DIR,
@@ -1476,6 +1502,23 @@ function createRoutes(ctx, config) {
   }), "infinite-gen-n: tier route");
   ctx.effect(() => webServer.register({ kind: "exact", path: "/armor2/mode", handler: scopeHandler }), "infinite-gen-n: mode route (alias)");
   ctx.effect(() => webServer.register({ kind: "exact", path: "/armor2/verify", handler: verifyHandler }), "infinite-gen-n: verify route");
+  ctx.effect(() => webServer.register({
+    kind: "exact",
+    path: "/armor2/audit",
+    handler: (req, res) => {
+      if (req.method !== "GET") {
+        jsonResponse(res, 405, { ok: false, error: "method not allowed" });
+        return;
+      }
+      let n = 30;
+      try {
+        n = new URL(req.url, "http://localhost").searchParams.get("n") || 30;
+      } catch {
+        /* 缺失或畸形 query 用默认值 */
+      }
+      jsonResponse(res, 200, { ok: true, file: state.audit.file || null, lines: readAuditTail(n) });
+    },
+  }), "infinite-gen-n: audit route");
 }
 
 /* ---------------- 常驻实例 ---------------- */
@@ -1943,6 +1986,25 @@ function armorStatusText() {
     "审批放行 " + (state.autoApprove ? "开 · 已放行 " + state.approvals : "关"),
     "审计 " + (state.audit.on ? state.audit.records + " 条 → " + (state.audit.file || auditDir()) : "关"),
   ].join("\n");
+}
+
+/** 面板用：把审计末尾几条解析成对象。文件不存在或行坏掉都只影响那一行，不抛。 */
+function readAuditTail(count) {
+  const n = Math.max(1, Math.min(200, Number(count) || 30));
+  const target = state.audit.file
+    || join(auditDir(), "audit-" + new Date().toISOString().slice(0, 10).replace(/-/g, "") + ".jsonl");
+  try {
+    const lines = readFileSync(target, "utf8").trim().split("\n").filter(Boolean).slice(-n);
+    return lines.map((line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return { kind: "unparsed", raw: line.slice(0, 200) };
+      }
+    });
+  } catch {
+    return [];
+  }
 }
 
 function tailAudit(count) {

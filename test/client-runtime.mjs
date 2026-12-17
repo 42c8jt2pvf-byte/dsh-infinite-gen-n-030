@@ -190,10 +190,17 @@ const mkEventTarget = (bag) => ({
 
 const fetchCalls = [];
 let fetchQueue = [];
+// 队列空了以后按路径兜底：工作台里有多个组件各自取数，逐个排队列太脆。
+// 默认为空 ⇒ 仍按「队列空就抛」的老行为，不影响既有断言。
+let fetchDefaults = {};
 globalThis.fetch = async (url, init = {}) => {
   fetchCalls.push({ url, init });
-  const next = fetchQueue.shift();
-  if (!next) throw new Error("fetch 队列空：url=" + url);
+  let next = fetchQueue.shift();
+  if (next === undefined) {
+    const path = String(url).split("?")[0];
+    next = fetchDefaults[path];
+  }
+  if (next === undefined) throw new Error("fetch 队列空：url=" + url);
   if (next instanceof Error) throw next;
   return { ok: true, json: async () => next };
 };
@@ -251,10 +258,10 @@ const fakeCtx = {
     register(meta, component) { return { ...meta, component }; },
   },
 };
-check("1 apply 注册三个 slot 且 id/order 正确", () => {
+check("1 apply 注册四个 slot 且 id/order 正确", () => {
   plugin.apply(fakeCtx);
   assert.deepEqual(plugin.inject, ["slots"]);
-  assert.equal(slots.length, 3, "注册数 " + slots.length);
+  assert.equal(slots.length, 4, "注册数 " + slots.length);
   const byName = Object.fromEntries(slots.map((s) => [s.injected, s.def]));
   assert.equal(byName["conversation.input.dock"].id, "armor2-badge");
   assert.equal(byName["conversation.input.dock"].order, 60);
@@ -262,6 +269,10 @@ check("1 apply 注册三个 slot 且 id/order 正确", () => {
   assert.equal(byName["sidebar.panellist"].order, 40);
   assert.equal(byName["sidebar.panellist"].label(), "无限N代");
   assert.equal(byName["main"].key, "armor2");
+  // 会话内常驻条：不切侧栏就能看状态、切档、切范围
+  assert.equal(byName["conversation.view"].id, "armor2-view");
+  assert.equal(byName["conversation.view"].order, 30);
+  assert.equal(byName["conversation.view"].label(), "破甲");
 });
 
 /* ---------------- 2. Badge 取数与文案 ---------------- */
@@ -385,7 +396,92 @@ check("7c tier POST 参数正确", () => {
   assert.deepEqual(JSON.parse(post.init.body), { tier: "lite" });
 });
 
+/* ---------------- 8. 会话内常驻条 / 健康摘要 / 审计页 ---------------- */
+// verify 的失败项必须被界面识别成异常，而不是只把 checks 原样铺一遍
+const VERIFY_MIXED = {
+  ok: true,
+  checks: [
+    { name: "package-version", pass: true, detail: "3.10.0" },
+    { name: "armor-section", pass: true, detail: "global=false preset=true" },
+    { name: "commands-service", pass: false, detail: "commands-service-missing" },
+    { name: "scope", pass: true, info: true, detail: "local（来源 file）" },
+  ],
+};
+const AUDIT_OK = {
+  ok: true,
+  file: "C:/tmp/audit-20261218.jsonl",
+  lines: [
+    { at: "2026-12-18T05:00:00.000Z", kind: "boot", version: "3.10.0", tier: "extreme", scope: "global" },
+    { at: "2026-12-18T05:01:00.000Z", kind: "command-skip", reason: "commands-service-missing", attempts: 2 },
+  ],
+};
+
+const ConversationBar = slots.find((s) => s.injected === "conversation.view").def.component;
+fetchCalls.length = 0;
+fetchQueue = [{ ...STATE_OK, version: "3.10.0", scope: "local", tier: "standard" }, VERIFY_MIXED];
+const bar = Mini.mount({ type: ConversationBar, props: {}, children: [] });
+await tick();
+check("8a 会话内常驻条带 data-armor-view 与版本", () => {
+  const node = Mini.find(bar.tree, (n) => n.props && n.props["data-armor-view"]);
+  assert.ok(node, "没有 data-armor-view 节点");
+  assert.equal(node.props["data-armor-view"], "on");
+  const text = Mini.text(bar.tree);
+  assert.ok(text.includes("3.10.0"), "缺版本号：" + text.slice(0, 120));
+  assert.ok(text.includes("标准"), "缺档位文案");
+});
+check("8b 常驻条把 verify 的失败项数成「1 项异常」", () => {
+  const text = Mini.text(bar.tree);
+  assert.ok(text.includes("1 项异常"), "没数出异常：" + text.slice(0, 160));
+  assert.ok(text.includes("commands-service"), "没列出异常名：" + text.slice(0, 160));
+});
+const barLite = Mini.find(bar.tree, (n) => n.type === "button" && Mini.text(n) === "精简");
+check("8c 常驻条点「精简」→ POST /armor2/tier", () => {
+  assert.ok(barLite, "找不到常驻条的档位按钮");
+  barLite.props.onClick();
+});
+await tick();
+check("8d 常驻条档位 POST 参数正确", () => {
+  const post = fetchCalls.filter((c) => c.url === "/armor2/tier").pop();
+  assert.ok(post, "没有 POST /armor2/tier");
+  assert.deepEqual(JSON.parse(post.init.body), { tier: "lite" });
+});
+
+/* 健康摘要：异常优先，且带 data-armor-health 供外部断言 */
+const Overview = slots.find((s) => s.injected === "main").def.component;
+fetchCalls.length = 0;
+fetchQueue = [];
+fetchDefaults = { "/armor2/state": STATE_OK, "/armor2/verify": VERIFY_MIXED, "/armor2/audit": AUDIT_OK };
+const overview = Mini.mount({ type: Overview, props: {}, children: [] });
+await tick(6);
+check("8e 概览健康摘要识别异常并列出名字", () => {
+  const strip = Mini.find(overview.tree, (n) => n.props && n.props["data-armor-health"]);
+  assert.ok(strip, "没有 data-armor-health 节点");
+  assert.equal(strip.props["data-armor-health"], "bad");
+  const text = Mini.text(strip);
+  assert.ok(text.includes("1 异常"), "没数异常：" + text);
+  assert.ok(text.includes("commands-service"), "没列异常名：" + text);
+});
+
+/* 审计页：lines 渲染成 kind + 摘要 */
+fetchCalls.length = 0;
+fetchQueue = [];
+const PanelFull = slots.find((s) => s.injected === "main").def.component;
+const auditPanel = Mini.mount({ type: PanelFull, props: {}, children: [] });
+await tick(6);
+const auditTab = Mini.find(auditPanel.tree, (n) => n.type === "button" && Mini.text(n) === "审计");
+check("8f 工作台有「审计」页且能切过去", () => {
+  assert.ok(auditTab, "找不到审计标签");
+  auditTab.props.onClick();
+});
+await tick(6);
+check("8g 审计页渲染 kind 与 reason", () => {
+  const text = Mini.text(auditPanel.tree);
+  assert.ok(text.includes("boot"), "没渲染 boot 记录：" + text.slice(0, 200));
+  assert.ok(text.includes("command-skip"), "没渲染 command-skip：" + text.slice(0, 200));
+});
+
 /* ---------------- 汇总 ---------------- */
+fetchDefaults = {};
 const failed = results.filter((r) => !r.ok);
 for (const r of results) {
   if (r.ok) console.log("  ok   " + r.name);
@@ -396,4 +492,4 @@ if (failed.length) {
   console.log("CLIENT-RUNTIME-FAIL " + failed.length + " 项未过");
   process.exit(1);
 }
-console.log("CLIENT-RUNTIME-OK（" + results.length + " 项：注册面 / 取数 / 点击 / 失败态 / 乐观回退 / 卸载 / 档位）");
+console.log("CLIENT-RUNTIME-OK（" + results.length + " 项：注册面 / 取数 / 点击 / 失败态 / 乐观回退 / 卸载 / 档位 / 常驻条 / 健康摘要 / 审计页）");

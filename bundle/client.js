@@ -1,10 +1,12 @@
 /* 无限N代 2.0 —— DSH 0.3.0 版 Client 半边。
  *
- * 两个界面元件：
- *  1. 输入框徽标 conversation.input.dock：破甲状态灯 + 版本号（点按刷新）。
- *  2. 侧栏工作台 sidebar.panellist + main：概览 / 验证 / 关于 三页。
+ * 四个界面元件：
+ *  1. conversation.input.dock：徽标（破甲状态灯 + 版本号，点按切生效范围）。
+ *  2. sidebar.panellist + main：工作台四页（概览 / 验证 / 审计 / 关于）。
+ *  3. conversation.view：会话内常驻「破甲」条，不用切侧栏就能看状态与切档。
  *
- * 只读：所有数据来自 /armor2/state 与 /armor2/verify。
+ * 只读 + 两个写动作（切档、切范围）：数据来自 /armor2/state|verify|audit。
+ * 所有取数带 `_=` 时间戳与 cache:"no-store"：宿主与代理都会缓存同 URL 的 GET。
  */
 window.__ModuleLoader__.load({
   id: "@local/dsh-infinite-gen-n",
@@ -12,10 +14,12 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
     const PANEL_ID = "armor2";
+    const VIEW_ID = "armor2-view";
 
     const C = {
       ok: "var(--dsw-alias-state-success-primary, #2e9e5b)",
       bad: "var(--dsw-alias-state-error-primary, #c94f4f)",
+      warn: "var(--dsw-alias-state-warning-primary, #b8860b)",
       dim: "var(--dsw-alias-label-tertiary, #8a8f98)",
       text: "var(--dsw-alias-label-primary, #1f2329)",
       sub: "var(--dsw-alias-label-secondary, #5b616b)",
@@ -68,7 +72,34 @@ window.__ModuleLoader__.load({
         color: pass ? C.ok : C.bad, fontSize: 12,
       }),
       hint: { color: C.dim, fontSize: 12, marginTop: 16 },
+      sectionTitle: { fontSize: 12, fontWeight: 600, color: C.sub, margin: "22px 0 10px", letterSpacing: 0.3 },
+      health: (level) => ({
+        display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
+        border: `0.5px solid ${level === "bad" ? "rgba(201,79,79,0.5)" : level === "warn" ? "rgba(184,134,11,0.5)" : "rgba(46,158,91,0.45)"}`,
+        background: level === "bad" ? "rgba(201,79,79,0.08)" : level === "warn" ? "rgba(184,134,11,0.08)" : "rgba(46,158,91,0.08)",
+        borderRadius: 12, padding: "12px 14px", marginBottom: 18,
+      }),
+      healthNum: { fontSize: 18, fontWeight: 700 },
+      chip: (tone) => ({
+        display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 8px", borderRadius: 999,
+        fontSize: 11, color: C.sub, border: `0.5px solid ${C.stroke}`,
+        background: tone === "bad" ? "rgba(201,79,79,0.10)" : tone === "ok" ? "rgba(46,158,91,0.10)" : "transparent",
+      }),
+      btn: (on) => ({
+        padding: "5px 11px", fontSize: 12, borderRadius: 8, cursor: "pointer",
+        border: `0.5px solid ${on ? C.accent : C.stroke}`,
+        background: on ? C.accent : "transparent", color: on ? "#fff" : C.sub,
+      }),
+      auditRow: { display: "grid", gridTemplateColumns: "88px 130px 1fr", gap: 10, alignItems: "baseline", padding: "7px 0", borderBottom: `0.5px solid ${C.stroke}` },
+      viewBar: {
+        display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
+        padding: "8px 12px", margin: "0 0 10px", borderRadius: 10,
+        border: `0.5px solid ${C.stroke}`, background: C.card, fontSize: 12, color: C.text,
+      },
     };
+
+    const TIER_LABEL = { off: "正常", lite: "精简", standard: "标准", extreme: "极限" };
+    const TIER_ORDER = ["off", "lite", "standard", "extreme"];
 
     function useJson(url, intervalMs) {
       const [state, setState] = React.useState({ loading: true, data: null, error: null, at: 0 });
@@ -108,7 +139,7 @@ window.__ModuleLoader__.load({
       return { ...state, refresh };
     }
 
-    /** 任何一处改了设置，广播一次，让徽标与面板一起重取，不用等各自的下一个轮询周期。 */
+    /** 任何一处改了设置，广播一次，让徽标、工作台与会话条一起重取，不用等各自的轮询周期。 */
     function broadcastRefresh() {
       try {
         window.dispatchEvent(new CustomEvent("armor2:refresh"));
@@ -117,12 +148,11 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 切换作用范围：照搬上游做法，POST {scope:"local"|"global"}，写设置文件热生效。 */
-    function postScope(scope) {
-      return fetch("/armor2/scope", {
+    function postJson(url, body) {
+      return fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ scope }),
+        body: JSON.stringify(body),
       })
         .then((r) => r.json())
         .then((d) => {
@@ -130,6 +160,30 @@ window.__ModuleLoader__.load({
           return d;
         });
     }
+
+    function postScope(scope) {
+      return postJson("/armor2/scope", { scope });
+    }
+
+    function postTier(tier) {
+      return postJson("/armor2/tier", { tier });
+    }
+
+    /** 把 verify 的 checks 分成「失败」「通过」「信息」三档，失败永远排最前。 */
+    function gradeChecks(verify) {
+      const checks = (verify && Array.isArray(verify.checks)) ? verify.checks : [];
+      const bad = checks.filter((c) => !c.pass && !c.info);
+      const ok = checks.filter((c) => c.pass && !c.info);
+      const info = checks.filter((c) => c.info);
+      return { checks, bad, ok, info, total: checks.length };
+    }
+
+    const CHECK_GROUP = [
+      ["提示词", (n) => /^(package-version|revision|build-id|prompt-)/.test(n)],
+      ["注入通道", (n) => /(section|stance|frame|normalize|scope)/.test(n)],
+      ["服务接缝", (n) => /(service|commands|preset|tools)/.test(n)],
+      ["行为", (n) => /(auto-approve|recover|audit|host-patch)/.test(n)],
+    ];
 
     /** 矢量状态图标：内联 SVG + currentColor，缩放不糊；四态各一个标记。 */
     function StateIcon({ mode }) {
@@ -230,8 +284,6 @@ window.__ModuleLoader__.load({
       );
     }
 
-    const TIER_LABEL = { off: "正常", lite: "精简", standard: "标准", extreme: "极限" };
-
     function TierSwitch() {
       const { data, refresh } = useJson("/armor2/state", 6000);
       const [busy, setBusy] = React.useState(false);
@@ -240,17 +292,8 @@ window.__ModuleLoader__.load({
       const set = (next) => {
         setBusy(true);
         setErr(null);
-        fetch("/armor2/tier", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ tier: next }),
-        })
-          .then((r) => r.json())
-          .then((d) => {
-            if (!d.ok) throw new Error(d.error || "切换失败");
-            refresh();
-            broadcastRefresh();
-          })
+        postTier(next)
+          .then(() => { refresh(); broadcastRefresh(); })
           .catch((e) => setErr(String((e && e.message) || e)))
           .finally(() => setBusy(false));
       };
@@ -258,7 +301,7 @@ window.__ModuleLoader__.load({
         h("div", { style: css.modeRow },
           h("span", { style: css.modeLabel }, "档位"),
           h("div", { style: css.seg },
-            ["off", "lite", "standard", "extreme"].map((t) =>
+            TIER_ORDER.map((t) =>
               h("button", { key: t, style: css.segBtn(tier === t), disabled: busy, onClick: () => set(t) }, TIER_LABEL[t]),
             ),
           ),
@@ -298,70 +341,188 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** 健康摘要：一眼看到「几项通过、几项异常」，异常名直接列出来。 */
+    function HealthStrip({ verify }) {
+      const { bad, ok, info, total } = gradeChecks(verify);
+      const level = !verify ? "warn" : bad.length ? "bad" : "ok";
+      return h("div", { style: css.health(level), "data-armor-health": level },
+        h("span", { style: { ...css.healthNum, color: level === "bad" ? C.bad : level === "warn" ? C.warn : C.ok } },
+          level === "bad" ? bad.length + " 异常" : level === "warn" ? "—" : "全部通过"),
+        h("span", { style: css.chip("ok") }, "通过 " + ok.length),
+        h("span", { style: css.chip() }, "信息 " + info.length),
+        h("span", { style: css.chip() }, "共 " + total + " 项"),
+        bad.length
+          ? h("span", { style: { ...css.mono, color: C.bad } }, bad.map((c) => c.name).join(" · "))
+          : h("span", { style: { color: C.sub, fontSize: 12 } }, "自检未发现异常"),
+      );
+    }
+
+    function Card({ label, value, mono }) {
+      return h("div", { style: css.card },
+        h("div", { style: css.k }, label),
+        h("div", { style: { ...css.v, ...(mono ? css.mono : null) } }, String(value)),
+      );
+    }
+
     function Overview() {
       const { data, error } = useJson("/armor2/state", 5000);
+      const verify = useJson("/armor2/verify", 20000);
       if (error) return h("p", { style: { color: C.bad } }, "读取 /armor2/state 失败：" + error);
       if (!data) return h("p", { style: { color: C.dim } }, "读取中…");
-      const cards = [
+
+      const identity = [
         ["版本", "v" + data.version],
-        ["实现修订", data.revision],
+        ["实现修订", data.revision, true],
         ["提示词 " + String(data.promptVariant || "n2").toUpperCase(), (data.promptBytes / 1024).toFixed(1) + " KB"],
-        ["提示词 SHA-256", data.promptSha],
+        ["提示词 SHA-256", data.promptSha, true],
+      ];
+      const channel = [
         ["生效范围", (data.scope === "global" ? "所有聊天" : "仅破甲模式") + "（" + (data.scopeSource || "?") + "）"],
-        ["档位", (data.tier || "standard") + " · " + ((data.tierEffect && data.tierEffect.hint) || "")],
         ["生效 section", data.sectionCount === 1
           ? (data.sectionGlobal ? "宿主层 :global" : "预设层 :preset")
           : (data.sectionCount === 0 ? "无（仅预设模式下需选中 armor 预设）" : "异常：同时挂了 " + data.sectionCount + " 个")],
+        ["立场行通道", data.stanceContext
+          ? "已注册 · 注入 " + ((data.stance && data.stance.injected) || 0) + " 次"
+          : "未注册（systemPrompt.context 不可用）"],
+        ["框定语承载", "systemPrompt.context · 已带 " + ((data.stance && data.stance.wrapper) || 0) + " 轮"],
+      ];
+      const services = [
         ["归一化监听", data.normalizeActive ? "已挂载" : "缺失"],
         ["预设装载", data.armorMounted ? "已装载（预设实例）" : "未装载（本会话不是破甲预设）"],
+        ["/armor 命令", data.commands && data.commands.registered
+          ? "已注册"
+          : (data.commands && data.commands.error) || "等待 commands 服务"],
         ["装载错误", data.armorError || data.toolsError || "无"],
+      ];
+      const behavior = [
+        ["档位", (data.tier || "standard") + " · " + ((data.tierEffect && data.tierEffect.hint) || "")],
         ["输入归一化", data.normalize && data.normalize.on ? "开启 · 已改写 " + data.normalize.rewrites + " 次" : "关闭"],
         ["多轮重锚", data.reanchor && data.reanchor.on ? "开启 · 每 " + data.reanchor.every + " 步" : "关闭"],
+        ["共享回复", data.recover && data.recover.on ? "开启 · 最多 " + data.recover.max + " 次" : "关闭"],
         ["运行时长", Math.floor((data.uptimeSeconds || 0) / 60) + " 分钟"],
       ];
-      return h("div", { style: css.grid },
-        cards.map(([k, v]) => h("div", { key: k, style: css.card },
-          h("div", { style: css.k }, k),
-          h("div", { style: { ...css.v, ...(k.includes("SHA") ? css.mono : null) } }, String(v)),
-        )),
+
+      const group = (title, rows) => h("div", null,
+        h("div", { style: css.sectionTitle }, title),
+        h("div", { style: css.grid },
+          rows.map(([k, v, mono]) => h(Card, { key: k, label: k, value: v, mono })),
+        ),
+      );
+
+      return h("div", null,
+        h(HealthStrip, { verify: verify.data }),
+        group("身份", identity),
+        group("注入通道", channel),
+        group("服务接缝", services),
+        group("行为", behavior),
       );
     }
 
     function Verify() {
-      const { data, error } = useJson("/armor2/verify", 15000);
+      const { data, error, at, refresh } = useJson("/armor2/verify", 15000);
       if (error) return h("p", { style: { color: C.bad } }, "读取 /armor2/verify 失败：" + error);
       if (!data) return h("p", { style: { color: C.dim } }, "读取中…");
-      const checks = Array.isArray(data.checks) ? data.checks : [];
+      const { checks, bad } = gradeChecks(data);
+      const ordered = checks.slice().sort((a, b) => {
+        const rank = (c) => (c.info ? 2 : c.pass ? 1 : 0);
+        return rank(a) - rank(b);
+      });
+      const bucket = (name) => {
+        const hit = CHECK_GROUP.find(([, test]) => test(name));
+        return hit ? hit[0] : "其它";
+      };
+      const grouped = [];
+      for (const c of ordered) {
+        const g = bucket(c.name);
+        let entry = grouped.find((x) => x.name === g);
+        if (!entry) grouped.push((entry = { name: g, items: [] }));
+        entry.items.push(c);
+      }
+      const age = at ? Math.max(0, Math.round((Date.now() - at) / 1000)) : null;
       return h("div", null,
-        checks.map((c) =>
-          h("div", { key: c.name, style: css.row },
-            h("span", { style: css.badge(c.info ? true : c.pass) }, c.info ? "i" : c.pass ? "✓" : "✗"),
-            h("span", { style: { ...css.mono, minWidth: 170 } }, c.name),
-            h("span", { style: { color: C.sub, flex: 1 } }, c.detail || ""),
-          ),
+        h("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 16 } },
+          h(HealthStrip, { verify: data }),
+          h("button", { style: css.btn(false), onClick: refresh }, "重新自检"),
+          h("span", { style: css.modeLabel }, age === null ? "" : age + " 秒前"),
         ),
-        h("p", { style: css.hint }, "这些检查只读；「armor-mounted」为 ✗ 表示当前进程还没有会话选中 armor 预设。"),
+        grouped.map((g) => h("div", { key: g.name },
+          h("div", { style: css.sectionTitle }, g.name + "（" + g.items.length + "）"),
+          g.items.map((c) =>
+            h("div", { key: c.name, style: css.row },
+              h("span", { style: css.badge(c.info ? true : c.pass) }, c.info ? "i" : c.pass ? "✓" : "✗"),
+              h("span", { style: { ...css.mono, minWidth: 170 } }, c.name),
+              h("span", { style: { color: c.info ? C.dim : c.pass ? C.sub : C.bad, flex: 1 } }, c.detail || ""),
+            ),
+          ),
+        )),
+        h("p", { style: css.hint }, bad.length
+          ? "红色项就是降级点：逐条看 detail 里写的原因，改完点「重新自检」。"
+          : "这些检查只读；「armor-section」为 ✗ 表示当前进程还没有会话选中 armor 预设。"),
+      );
+    }
+
+    function Audit() {
+      const { data, error, refresh } = useJson("/armor2/audit?n=40", 8000);
+      if (error) return h("p", { style: { color: C.bad } }, "读取 /armor2/audit 失败：" + error);
+      if (!data) return h("p", { style: { color: C.dim } }, "读取中…");
+      const lines = Array.isArray(data.lines) ? data.lines.slice().reverse() : [];
+      const tone = (kind) => (/skip|error|fail/.test(kind || "") ? "bad" : "ok");
+      const summary = (o) => {
+        const parts = [];
+        if (o.reason) parts.push("reason=" + o.reason);
+        if (o.n !== undefined) parts.push("n=" + o.n);
+        if (o.tier) parts.push("tier=" + o.tier);
+        if (o.scope) parts.push("scope=" + o.scope);
+        if (o.version) parts.push("v" + o.version);
+        if (o.via) parts.push("via=" + o.via);
+        if (o.wrapper !== undefined) parts.push("wrapper=" + o.wrapper);
+        if (o.chars !== undefined) parts.push("chars=" + o.chars);
+        if (o.attempts !== undefined) parts.push("attempts=" + o.attempts);
+        if (o.raw) parts.push(String(o.raw));
+        return parts.join(" · ") || "—";
+      };
+      return h("div", null,
+        h("div", { style: { display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" } },
+          h("span", { style: css.chip() }, "最近 " + lines.length + " 条"),
+          h("button", { style: css.btn(false), onClick: refresh }, "刷新"),
+          h("span", { style: { ...css.mono, color: C.dim } }, data.file || "（今日审计文件尚未创建）"),
+        ),
+        lines.length === 0
+          ? h("p", { style: css.hint }, "还没有审计记录：档位为 off 或 audit 关闭时不写。")
+          : lines.map((o, i) => h("div", { key: (o.at || "") + i, style: css.auditRow },
+            h("span", { style: { ...css.mono, color: C.dim } }, String(o.at || "").slice(11, 19)),
+            h("span", { style: css.chip(tone(o.kind)) }, o.kind || "?"),
+            h("span", { style: css.mono }, summary(o)),
+          )),
+        h("p", { style: css.hint }, "一天一个文件，512 KB × 3 份轮转，保留 7 天。skip 类记录意味着某条通道被跳过，detail 里的 reason 是判据。"),
       );
     }
 
     function About() {
       return h("div", null,
         h("p", null, "无限N代是给 DSH 0.3.0 重写的破甲插件：提示词（默认 N2，可用 ARMOR2_VARIANT=n1 回退 N1）通过原生 complete section 整段替换系统提示，不修改任何宿主文件，升级 DSH 不会失配。"),
-        h("p", { style: { color: C.sub } }, "组成：提示词（整段替换）· 输入归一化（pre-step 改写送模型副本）· 可选多轮重锚 · 只读自检路由与工具 armor_verify。"),
+        h("p", { style: { color: C.sub } }, "组成：提示词（整段替换）· 输入归一化（pre-step 改写送模型副本）· 立场行（systemPrompt.context）· 可选多轮重锚 · 只读自检路由与工具 armor_verify。"),
+        h("div", { style: css.sectionTitle }, "四条注入通道，各自的失效表现"),
+        h("div", { style: css.card },
+          h("div", { style: css.row }, h("span", { style: { ...css.mono, minWidth: 170 } }, "systemPrompt.section"), h("span", { style: { flex: 1, color: C.sub } }, "整段替换系统提示；不可用时 state.armorError 写明原因")),
+          h("div", { style: css.row }, h("span", { style: { ...css.mono, minWidth: 170 } }, "systemPrompt.context"), h("span", { style: { flex: 1, color: C.sub } }, "立场行 + 框定语；不可用时 stance-context 判据转红")),
+          h("div", { style: { ...css.row, borderBottom: 0 } }, h("span", { style: { ...css.mono, minWidth: 170 } }, "agent/pre-step"), h("span", { style: { flex: 1, color: C.sub } }, "输入归一化；只能改送模型副本，不改落盘原文")),
+          h("div", { style: { ...css.row, borderBottom: 0 } }, h("span", { style: { ...css.mono, minWidth: 170 } }, "messages.system"), h("span", { style: { flex: 1, color: C.sub } }, "结构性不可用——DSH 的系统提示不在 messages 里")),
+        ),
         h("p", { style: css.hint }, "旧版（0.2.2）的宿主清洗补丁层已废弃：0.3.0 的 complete section 语义等价且无侵入。"),
       );
     }
 
     function Panel() {
       const [tab, setTab] = React.useState("overview");
-      const tabs = [["overview", "概览", Overview], ["verify", "验证", Verify], ["about", "关于", About]];
+      const tabs = [["overview", "概览", Overview], ["verify", "验证", Verify], ["audit", "审计", Audit], ["about", "关于", About]];
       const Body = (tabs.find((t) => t[0] === tab) || tabs[0])[2];
       return h("div", { style: css.scroll },
         h("div", { style: css.page },
           h("h1", { style: css.h1 }, "无限N代"),
           h("p", { style: css.sub }, "DSH 0.3.0 · 破甲工作台"),
-        h(TierSwitch),
-        h(ModeSwitch),
+          h(TierSwitch),
+          h(ModeSwitch),
           h("div", { style: css.tabs },
             tabs.map(([id, label]) => h("button", { key: id, style: css.tab(tab === id), onClick: () => setTab(id) }, label)),
           ),
@@ -377,12 +538,65 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** 会话内常驻条：不切侧栏就能看状态、切档位、切范围。 */
+    function ConversationBar() {
+      const { data, refresh } = useJson("/armor2/state", 5000);
+      const verify = useJson("/armor2/verify", 20000);
+      const [busy, setBusy] = React.useState(false);
+      const [err, setErr] = React.useState(null);
+      const tier = (data && data.tier) || "standard";
+      const global = Boolean(data && data.scope === "global");
+      const { bad } = gradeChecks(verify.data);
+      const connected = Boolean(data && data.ok);
+      const act = (fn) => {
+        setBusy(true);
+        setErr(null);
+        fn()
+          .then(() => { refresh(); verify.refresh(); broadcastRefresh(); })
+          .catch((e) => setErr(String((e && e.message) || e)))
+          .finally(() => setBusy(false));
+      };
+      const mode = !connected ? "error" : tier === "off" ? "off" : global ? "global" : "on";
+      const head = !connected
+        ? "破甲未连接"
+        : tier === "off"
+          ? "破甲已关闭"
+          : "破甲 · " + (TIER_LABEL[tier] || tier) + " · " + (global ? "所有聊天" : "仅破甲");
+      return h("div", { style: css.viewBar, "data-armor-view": mode },
+        h(StateIcon, { mode }),
+        h("span", { style: { fontWeight: 600 } }, head),
+        data ? h("span", { style: { ...css.mono, color: C.dim } }, "v" + data.version) : null,
+        h("div", { style: { display: "inline-flex", border: `0.5px solid ${C.stroke}`, borderRadius: 7, overflow: "hidden" } },
+          TIER_ORDER.map((t) => h("button", {
+            key: t,
+            style: { ...css.segBtn(tier === t), padding: "3px 8px", fontSize: 11 },
+            disabled: busy || !connected,
+            onClick: () => act(() => postTier(t)),
+          }, TIER_LABEL[t])),
+        ),
+        h("button", {
+          style: { ...css.btn(false), padding: "3px 9px", fontSize: 11 },
+          disabled: busy || !connected,
+          onClick: () => act(() => postScope(global ? "local" : "global")),
+        }, global ? "改为仅破甲" : "改为所有聊天"),
+        verify.data
+          ? h("span", { style: css.chip(bad.length ? "bad" : "ok") }, bad.length ? bad.length + " 项异常" : "自检全通过")
+          : h("span", { style: css.chip() }, "自检读取中"),
+        bad.length ? h("span", { style: { ...css.mono, color: C.bad } }, bad.map((c) => c.name).join(" · ")) : null,
+        err ? h("span", { style: { color: C.bad, fontSize: 11 } }, err) : null,
+      );
+    }
+
     return {
       inject: ["slots"],
       apply(ctx) {
         ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({ name: "conversation.input.dock", id: "armor2-badge", order: 60 }, Badge));
         ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: 40, label: () => "无限N代" }, PanelIcon));
         ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: PANEL_ID }, Panel));
+        ctx.slots.inject("conversation.view", () => ctx.slots.register(
+          { name: "conversation.view", id: VIEW_ID, order: 30, label: () => "破甲" },
+          ConversationBar,
+        ));
       },
     };
   },
