@@ -272,7 +272,12 @@ node tools/asar-index.mjs --check '@deepseek-ai/dsh-tool-fs'   # 单个包存在
 # 注意：改过 bundle/ 里任何文件后，先更新 CREDITS 的 sha 行再跑 docs.mjs，否则会 FAIL
 node tools/check-bom.mjs --dsh-home "$env:DSH_HOME"          # profile BOM 体检
 node tools/check-bom.mjs --dsh-home "$env:DSH_HOME" --fix    # 有 BOM 就就地剥掉
+node tools/fork-drift.mjs                                # 审 fork：谁有本地改动（ahead/额外分支/外来作者三判据）
+node tools/fork-drift.mjs --self-test                    # 4 条判据自洽
 ```
+
+fork 审计结论见 [docs/FORK-AUDIT-20261218.md](./docs/FORK-AUDIT-20261218.md)：4 个 fork 全部是上游镜像，
+停在 v3.6.0 / v3.2.0 / v2.0.0，`ahead_by` 均为 0 —— 没有可吸收的改动，需要留意的是这四台机器都没升级。
 
 `unit.mjs` 把 `DSH_HOME` 指到临时目录并自带假宿主，所以干净检出也能全绿；其中 7 项专测体例声明表（结构完整性、权重生效、shadow 只计数、`laneHitsOf` 明细、空请求落默认、`frameFromReply` 兜底、16 条语料快照）。`extreme.mjs` 覆盖拒答续写三连（dossier→chem→game 体例选择）、`max-tokens` 续写、`aborted` 不续写、配额、冷却、畸形 payload、审计落盘。`stance-order.mjs` 用假宿主验 `systemPrompt.context` 的 order 覆盖与恒定立场行，不必重启 DSH。
 
@@ -325,6 +330,9 @@ install/                # 安装器 + .cmd 包装
 test/{unit,extreme,stance-order,redos,detect,budget}.mjs  # 54+16+5 + 15 敌输入 + 45 检测语料 + 预算/lane
 tools/build-preset.mjs  # 从官方 standard 预设重新派生 cordis.patch.yml
 tools/check-bom.mjs     # profile BOM 体检/修复
+tools/fork-drift.mjs    # fork 漂移审计：三种判据识别「有人真改过」，附改动明细
+tools/release.mjs       # 按版本目录打包发布物（--prune 删旧版 / --verify 校验 / --list）
+tools/asar-grep.mjs     # 直读 app.asar：list / grep <路径子串> <正则> / read，审计宿主源码免整包解压
 ```
 
 ## 16. 许可与署名
