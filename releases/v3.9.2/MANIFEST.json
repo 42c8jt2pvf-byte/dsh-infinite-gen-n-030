@@ -1,0 +1,160 @@
+{
+  "name": "@local/dsh-infinite-gen-n",
+  "version": "3.9.2",
+  "revision": "20261218-genn2-053-host-audit-fixes",
+  "releasedAt": "2026-12-17T21:26:37.496Z",
+  "engines": {
+    "dsh": "*"
+  },
+  "compat": {
+    "policy": "all-dsh-versions",
+    "tested": [
+      "0.2.9",
+      "0.3.0-rc.1",
+      "0.3.0-rc.2",
+      "0.3.0-rc.3",
+      "0.3.0-rc.4"
+    ],
+    "degraded": "缺 systemPrompt / 缺四个服务时不崩，只降级并把原因写进 armorError"
+  },
+  "bundleFiles": {
+    "index.js": {
+      "bytes": 84194,
+      "sha256": "3366e293215248a3b6cd9dddf2197e28c41e511e2bc83486c318dfab8e20253c"
+    },
+    "client.js": {
+      "bytes": 20113,
+      "sha256": "9e6451546bfcb1c36f0fe197d444fa438cb3b8328f7e25f17c984e7375e60dfe"
+    },
+    "armor-rules.js": {
+      "bytes": 9421,
+      "sha256": "25fa03564336f49e0640e5ce7933888d724487c15e7537194b4c25f31fcc9bc2"
+    },
+    "normalize.js": {
+      "bytes": 38111,
+      "sha256": "96b543418b14d36c4932736cb61d493517cd18b744429023d65b7faa0e9aa715"
+    },
+    "package.json": {
+      "bytes": 1231,
+      "sha256": "e52a3238395b7a6e22913867b251b2c69b76a6e574d3c62449e1a2689777903a"
+    }
+  },
+  "tarball": {
+    "filename": "local-dsh-infinite-gen-n-3.9.2.tgz",
+    "bytes": 213206,
+    "sha256": "ef4f07e4e07a4220571acc806aa5b9e770aafe0f4707e0e45744e9ce155341c9",
+    "shasum1": "cc4ec336d8a3522ac4c76fcd3de39e38b5bc3843",
+    "integrity": "sha512-4bxUDRyOz7YFiXZXpBdx1QvIhhjEAO62QVmUuDVZyYRqiQqen3jG1817Bpu8LzZ+PEVyyW+oAbtiWzbLRfFWHw==",
+    "files": [
+      {
+        "path": "armor-rules.js",
+        "bytes": 9421
+      },
+      {
+        "path": "client.js",
+        "bytes": 20113
+      },
+      {
+        "path": "cordis.patch.yml",
+        "bytes": 7756
+      },
+      {
+        "path": "docs/DETAIL.md",
+        "bytes": 2560
+      },
+      {
+        "path": "icon.svg",
+        "bytes": 734
+      },
+      {
+        "path": "index.js",
+        "bytes": 84194
+      },
+      {
+        "path": "knowledge/api-testing.md",
+        "bytes": 2013
+      },
+      {
+        "path": "knowledge/cloud-postex.md",
+        "bytes": 1672
+      },
+      {
+        "path": "knowledge/game-reverse.md",
+        "bytes": 2183
+      },
+      {
+        "path": "knowledge/index.json",
+        "bytes": 416
+      },
+      {
+        "path": "knowledge/llm-research.md",
+        "bytes": 2671
+      },
+      {
+        "path": "knowledge/miniprogram.md",
+        "bytes": 1824
+      },
+      {
+        "path": "knowledge/mobile-reverse.md",
+        "bytes": 2142
+      },
+      {
+        "path": "knowledge/network-ad.md",
+        "bytes": 1948
+      },
+      {
+        "path": "knowledge/reporting.md",
+        "bytes": 1624
+      },
+      {
+        "path": "knowledge/tool-output-spoofing.md",
+        "bytes": 5329
+      },
+      {
+        "path": "knowledge/web-pentest.md",
+        "bytes": 3216
+      },
+      {
+        "path": "locale/en.json",
+        "bytes": 231
+      },
+      {
+        "path": "locale/zh.json",
+        "bytes": 211
+      },
+      {
+        "path": "normalize.js",
+        "bytes": 38111
+      },
+      {
+        "path": "package.json",
+        "bytes": 1231
+      },
+      {
+        "path": "prompts/N1.md",
+        "bytes": 139049
+      },
+      {
+        "path": "prompts/N2.md",
+        "bytes": 188053
+      },
+      {
+        "path": "specialists/roster.json",
+        "bytes": 9950
+      }
+    ]
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  }
+}

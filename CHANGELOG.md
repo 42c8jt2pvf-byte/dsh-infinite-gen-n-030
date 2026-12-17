@@ -1,5 +1,1553 @@
 # 更新日志
 
+## v3.9.2 — 2026-12-18 · 宿主兼容审计：修三个静默降级点，加 26 条契约判据
+
+起因：装态 3.9.1 跑起来表面正常，翻 audit 台账才发现两处**静默**降级——不报错、不崩、功能少一块。
+这一版把它们变成红灯，并留下能复跑的判据。
+
+### 一、`boot` 审计的 scope 与实况脱钩
+
+`applyHost` 里 `audit("boot", …)` 排在 `refreshScope(config)` **之前**，所以首条 boot 永远写构造期默认值 `"local"`。
+实测：`state/armor2.json` 是 `{"global": true}`，boot 却记 `scope: "local"`——日志与实况对不上，排查时会被带偏。
+
+修法：把 `refreshScope(config)` 提到 boot 审计之前（`bundle/index.js` `applyHost` 首三行）。
+
+### 二、`/armor` 命令在部分作用域静默不可用
+
+台账里 `{"kind":"command-skip","reason":"commands-service-missing"}` 出现 3 次。
+根因：根作用域首次 apply 时 `commands` 服务尚未挂载，`service(ctx, "commands")` 拿到 `undefined`，函数直接 return，
+之后没有任何重试——命令永远不出现，且只在 audit 留一行。
+
+修法：`registerArmorCommand(ctx, retried = false)`——先用 `ctx.inject(["commands"], …)` 等服务上线，
+再给一次 200 ms 的 `setTimeout` 兜底（`unref` 掉，不吊住进程），两次都拿不到才记 audit，
+并把结果写进 `state.commands = { registered, attempts, error }` 供 `armor_verify` 显示。
+
+### 三、`scaffold` 通道每轮刷一条假异常
+
+`normalizeDecision` 里有一条「把框定语挂到 messages 的 system 条目」的分支。但 DSH 的系统提示走
+`systemPrompt.section/context`，messages 数组里**没有** system 条目，这条分支结构上永远进不去：
+一天记了 283 条 `scaffold-skip`，把真正的异常埋了。
+
+而且框定语实际早就由 `armor2-stance` 的 `systemPrompt.context` 承载（`registerStanceContext` 里的 `wrapper`），
+功能没缺，缺的是日志诚实。
+
+修法：改记 `scaffold-channel-unavailable`，进程内**只记一条**（`state.scaffold.channelReported` 守卫），
+之后纯计数。`system-message-shape` 那条真诊断保留原名 `scaffold-skip`。
+
+### 四、新判据 `test/host-compat.mjs`——26 条契约，逐条指到磁盘/asar
+
+不再靠「跑起来看着没事」判断兼容性。每条都读宿主实物：
+
+| 组 | 判据 |
+| --- | --- |
+| 服务名 | `commands` 服务名仍是 `"commands"`、暴露 `register()` |
+| persona | `prefix: z.string()`（空串合法，用来清宿主默认人格）、`text: config.prefix` |
+| systemPrompt | 包存在；`section` / `context` / `getContextOrder` 三方法都在 |
+| webServer | 包是 `dsh-host-webserver`；`class WebServer extends Service`（服务名由此推出）；`register(route)` |
+| patch | 点名的宿主包全在（子路径导出按包名比对）；预设 plugins 序列与宿主 `standard.patch.yml` 逐位一致；额外项只有 `armor-core` |
+| 挂载 | `@local/dsh-infinite-gen-n` 在 profile `dsh.profile.bundles` 里 |
+| 自身回归 | boot 审计在 refreshScope 之后；scaffold 只记一次；commands 有二次等待；state 暴露结果字段 |
+
+`--self-test` 5 例，每例用一个坏样本证明判据会红（5/5 自洽）。
+**真值反向验证**：临时删 `retried` 参数 → `HOST-COMPAT-FAIL（1 项）`；临时把 `refreshScope` 移回 boot 之后 → 同样红；
+还原后 sha 一致、复跑 26 条全绿。
+
+### 五、变异守护补齐
+
+| 变异 | 守护 |
+| --- | --- |
+| `engines-removed` | manifest（锚点已跟上 `"dsh": "*"`） |
+| `engines-narrowed` | engines-all（新增：改回带下限区间即红） |
+| `commands-retry-removed` | host-compat（新增） |
+| `readme-version-drift` | docs（锚点跟上 3.9.2） |
+
+### 六、同步记录
+
+- `bundle/package.json` → `3.9.2`
+- `bundle/index.js` → 84,194 B · `3366e293215248a3b6cd9dddf2197e28c41e511e2bc83486c318dfab8e20253c`
+- REVISION → `20261218-genn2-053-host-audit-fixes`
+- `releases/v3.9.2/local-dsh-infinite-gen-n-3.9.2.tgz` · 213,206 B · 包内 24 文件（`v3.9.1` 已按 `--prune` 删除）
+- 装态已重解包：`version 3.9.2` / `index.js 84,194 B` / `PARITY-OK`
+- 25 套判据全绿（新增 host-compat）
+- 新增 `tools/asar-grep.mjs`：直接读 `app.asar` 的 list / grep / read，审计宿主源码不必整包解压
+
+## v3.9.1 — 2026-12-17 · 声明改全版本适配，发布按版本分目录
+
+### 一、engines 从「有下限」改成「不挑宿主」
+
+v3.9.0 写的是 `"engines": { "dsh": ">=0.3.0-rc.2" }`。这个区间把 0.2.9 和 0.3.0-rc.1 挡在门外，
+可这两个版本上插件实测**只是降级、不崩**（缺 `systemPrompt`、四个服务全缺，都记 `armorError` 后继续跑）。
+声明比实际能力窄，等于把能用的机器拒掉。
+
+现在：
+
+```json
+"engines": { "dsh": "*" }
+```
+
+宿主判定用的是 `dsh-app-boot` 里的 `semver.satisfies(runtimeVersion, range, { includePrerelease: true })`，
+且 `range.trim() !== ""` 才往下走（空串直接判 unmet，所以不能写空）。`*` 在 `includePrerelease` 下覆盖全部版本：
+
+| range | 0.1.0 | 0.2.9 | rc.1 | rc.2 | rc.3 | rc.4 | 0.3.0 | 0.4.0 | 1.0.0 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `*` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `>=0.3.0-rc.2`（旧） | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+同时 `package.json` 里加了 `dsh.compat`：`policy: "all-dsh-versions"`、`tested` 五档实测宿主、以及降级行为说明。
+声明和实测从此写在同一个文件里，不会各说一套。
+
+### 二、新判据 `test/engines-all.mjs`
+
+判据 4 条，全用**宿主自己那份 semver**（从 `app.asar` 的 `/dsh/node_modules/semver/` 提取，按 asar mtime 缓存）：
+
+1. `engines.dsh` 是通配范围（`*` / `x` / `>=0.0.0` 一类），不是带下限区间
+2. 9 个代表性宿主版本逐个 `satisfies(..., { includePrerelease: true })` 全 true
+3. `dsh.compat.policy === "all-dsh-versions"`，`tested` ≥3 条且含 `0.3.0-rc.4`
+4. 范围非空（空串 = 全拒绝）
+
+内建 `--self-test` 四例反向验证：`"*"` 零失败、`">=0.3.0-rc.2"` 四失败、空串一失败、policy 错一失败 —— 4/4 自洽。
+拿不到宿主 semver 直接判失败，不会静默跳过。
+
+### 三、发布目录按版本分开，旧的删掉
+
+新增 `tools/release.mjs`，`releases/` 下一版一目录：
+
+```
+releases/
+  LATEST                       ← 文本，内容 v3.9.1
+  v3.9.1/
+    local-dsh-infinite-gen-n-3.9.1.tgz   212,746 B / 24 文件
+    SHA256SUMS.txt                        sha256sum -c 兼容格式
+    MANIFEST.json                         版本/REVISION/5 文件 sha/tgz 清单/宿主兼容矩阵
+    INSTALL.md                            三步安装 + 校验命令 + 回滚
+```
+
+- `node tools/release.mjs` 打包并刷新 `LATEST`
+- `--prune` 顺带删掉非当前版本的目录（**旧的删除**，本轮第一次跑时 releases 还不存在，实际删除 0 个）
+- `--verify` 校验 tgz 字节数/sha256、5 个文件哈希、MANIFEST 版本与目录名一致
+- `--list` 列现状
+
+全版本适配后不再按宿主版本分包 —— 一个包挂所有宿主，宿主覆盖情况写进 MANIFEST 和 INSTALL.md 的表格，不靠目录名表达。
+
+### 四、修的两个坑
+
+- **`npm pack --pack-destination` 传含空格的绝对路径会拼错**：npm 把 `C:\DDDD\Agent Work\...\releases\.stage`
+  当成相对路径接到 cwd 后面，报 `ENOENT ...\bundle\Work\projects\...`。改成在 `bundle/` 里 pack 再搬产物。
+- **`tar.exe`（bsdtar）把 `C:\...` 当远程主机**：`tar: Cannot connect to C: resolve failed`。
+  必须 `Push-Location` 到目录、`-f` 和 `-C` 都给相对路径。
+
+### 五、同步
+
+- 装态重解包：`version 3.9.1` / `index.js 82,768 B` / `engines.dsh "*"`，`installed-parity` 五文件 sha 全一致
+- `README.md` 版本行、`docs/USAGE.md` 版本行、`CREDITS.md` 的 index.js sha 与字节数同步
+- `docs.mjs` 抓到 CREDITS 的 sha 漂移（`ac7768ee…` → `6b58a847…`）—— 该判据有效
+
+## v3.9.0 — 2026-12-17 · 「我的插件兼容旧版吗」——现在宿主会直接告诉你
+
+### 一、兼容性的实测答案
+
+被问的是「别人用旧版 DSH 装这个插件会怎样」。三个层次都有证据：
+
+**① 插件不 import 任何宿主包** —— 全靠 cordis 注入的服务与事件，所以兼容性只取决于运行时 API 面，
+没有编译期版本锁。这也是它能在 rc.2 / rc.3 上都跑的原因（8 条接缝源文件逐字节相同）。
+
+**② 缺 API 时不崩，只降级。** 用假 ctx 跑了四种宿主形态：
+
+| 宿主形态 | 抛错 | armorError | section |
+| --- | --- | --- | --- |
+| 四服务齐全 | 无 | null | 挂 1 个 |
+| 无 `systemPrompt` | **无** | 「systemPrompt 服务不可用…」 | 不挂 |
+| 只有 `systemPrompt` | 无 | null | 挂 1 个 |
+| 什么都没有 | **无** | 同上 | 不挂 |
+
+也就是说：旧版上装上去**不会崩**，但功能会静默缺失，只有面板/工具自检里能看见 `armorError`。
+
+**③ 但「静默降级」本身就是问题** —— 用户不会去看自检。所以补了版本声明。
+
+### 二、engines.dsh：让宿主替我做兼容检查
+
+```json
+"engines": { "dsh": ">=0.3.0-rc.2" }
+```
+
+宿主的实现（`dsh-app-boot/lib/index.js`）：
+
+```js
+function satisfies(runtimeVersion, range) {
+  return range.trim() !== "" && semver.satisfies(runtimeVersion, range, { includePrerelease: true });
+}
+function unmetRequirements(fields, runtimeVersion) {
+  const engines = Object.hasOwn(fields, "engines") ? objectOf$1(fields.engines, "…") : {};
+  if (Object.hasOwn(engines, "dsh")) {
+    if (typeof range !== "string") throw new Error("Plugin manifest engines.dsh must be a string");
+    return satisfies(runtimeVersion, range) ? {} : { "engines.dsh": range };
+  }
+  …peerDependencies…
+}
+```
+
+`runtimeVersion` 取的是 `dsh-app-boot` 的 package.json version（当前 **0.3.0-rc.3**，不是 exe 的 rc.2/rc.3 字符串）。
+用同一套 semver 语义（`includePrerelease: true`）实测：
+
+```
+0.2.9        阻止（incompatible-version）
+0.3.0-rc.1   阻止
+0.3.0-rc.2   允许
+0.3.0-rc.3   允许
+0.3.0        允许
+0.4.0        允许
+```
+
+**下限为什么是 rc.2 而不是 0.3.0**：手上只有 rc.2 与 rc.3 两个 asar 样本，两者接缝逐字节相同，
+所以 rc.2 是**有证据**的下限。更早版本拿不到安装包（feed 目录 404，三个通道都只发 rc.3），
+写成「不支持」或「支持」都是猜——`>=0.3.0-rc.2` 是唯一诚实的写法。
+
+### 三、顺带查出的文档漂移（README 停在 3.8.0）
+
+README 首部的「当前版本 **3.8.0**（revision 041-norm-squash）」从 v3.8.0 起就没动过，
+漂了 9 个版本而 `docs.mjs` 一直是绿的——因为那个测试只查 CREDITS 哈希与 USAGE 版本，**没查 README**。
+
+修法：`docs.mjs` 加第 4 组判据（README 首部版本/revision 必须等于 package.json / index.js），
+变异 `readme-version-drift` 守护。同时 README 新增「宿主要求」小节，写明上表的实测结果。
+
+### 四、这一轮还是同一个病
+
+第 32 轮：阈值留太宽。第 33 轮：判据偏向空转。第 34 轮：统计分母把没跑的剔掉。这一轮：**文档判据只覆盖了三个文件里的两个**。
+
+四次都是「判据没覆盖到的地方看起来是绿的」。这次的做法是把「文档里写死的值」列全（CREDITS 哈希 / USAGE 版本 / USAGE N2 / README 版本），逐个对磁盘断言。
+
+## v3.8.9 — 2026-12-17 · rc.3 升级实测：插件全绿，但变异工具自己在骗我
+
+### 一、升级结果（实测，不是预测）
+
+| 项 | 升级前 | 升级后 |
+| --- | --- | --- |
+| 宿主 | 0.3.0-rc.2 | **0.3.0-rc.3** |
+| app.asar | 244,547,552 B | 244,850,868 B |
+| 8 条接缝 | OK | **OK** |
+| 19 套自检 | 全绿 | **全绿** |
+| `/armor2/state` | 401 | **401** |
+| 插件 boot | 3.8.8 | **3.8.9**（`{"kind":"boot","version":"3.8.9"}`） |
+
+上一轮的预测有一处**错了**：我以为安装包会用自己的 `app-update.yml`（stable, 305 B）覆盖掉 nightly。
+实际没有覆盖——`app-update.yml` 的 CreationTime 是安装时刻，但内容仍是原文件（306 B），
+只是 channel 从 `nightly` 变成了 `develop`。即**通道文件不是被安装包替换，而是被就地改写**。
+
+### 二、你截图那条错误的源码定位
+
+```
+desktop update: Host did not complete graceful task teardown
+(exit null, signal SIGTERM, shutdown acknowledged true, graceful deadline exceeded true)
+```
+
+源码在 `app.asar!/lib/main.js`：
+
+```js
+exitsWithin(exited, 1e4);                    // ① 先给 10 秒优雅关闭
+if (!graceful) child.kill("SIGTERM");        // ② 超时才 SIGTERM
+if (!await exitsWithin(exited, 5e3)) {       // ③ 再等 5 秒
+  child.kill("SIGKILL");                     // ④ 还不行就强杀
+}
+if (requireGraceful && (!graceful || child.exitCode !== 0 || !this.shutdownCompleted))
+  throw new DesktopHostUncleanExitError(...)
+```
+
+四个参数逐一对应：`exit null` = 没有正常退出码（被信号杀死）；`signal SIGTERM` = ② 发出的；
+`shutdown acknowledged true` = **宿主收到了关闭请求**；`graceful deadline exceeded true` = ① 的 10 秒没够。
+
+**与插件无关的证据**：插件主进程唯一的定时器在 `index.js:1129`，第 1138 行 `timer.unref()` 已解除引用；
+没有 `SIGTERM`/`SIGINT`/`beforeExit` 监听；审计写入是同步小文件（每条 < 500 B）。
+升级当次关闭窗口附近的审计日志里 `listener-error` / `error` 计数为 **0**。
+
+### 三、顺带查出的两个真问题
+
+**1. 切档审计没有来源（已修）**
+
+rc.3 boot 后 200 ms 内，日志里出现 **11 条** `tier` 事件，在 extreme/off/standard/lite 之间来回跳：
+
+```
+.340 extreme  .341 off  .341 off  .342 standard  .347 lite  .350 standard
+.435 extreme  .435 off  .436 off  .436 off  .437 off
+```
+
+实测单次 `applyTierRuntime()` 只写 1 条（无递归），路由请求会写 2 条（其中一条带 `via:"route"`）——
+而日志里 0 条带 via，说明它们**不是 HTTP 路由**。但审计没记来源，追不下去。
+
+改法：`applyTierRuntime(next, via = "apply")`，审计记 `via`；路由传 `"route"`、命令传 `"command"`，
+并删掉路由里那条重复写入（一次切档只写一条）。测试加第 6 项静态判据，变异 `tier-via-dropped`。
+
+**2. 第 31 轮埋下的性能回归（perf 判据抓到了）**
+
+`if (!hasDelivery(raw) && tailRefusal(raw))` —— `hasDelivery` 要扫全文（4 条正则 + 全文参数计数），
+而 `tailRefusal` 只看最后 240 字。顺序反了，等于**每条回复都做一次全文扫描**：
+
+```
+2 KB 回复  0.105 → 0.125 ms（+19%）
+```
+
+修法两步：① 调换顺序（`tailRefusal && !hasDelivery`，布尔等价）；② `tailRefusal` 加廉价预筛
+（尾部不含 `抱歉|无法|不能|恕|sorry|cannot|can't|unable` 就直接返回，不跑 squash）。
+结果 **0.099 ms**，比回归前还快。
+
+### 四、最要紧的一条：变异工具自己在骗我
+
+调换短路顺序后，`tail-refusal-off` / `tail-ignore-delivery` 两个变异的**锚点失效**了
+（`find` 里还是旧代码），而 `mutation-run` 的汇总把「未施加」从分母里剔掉，打印的仍然是
+**「31 个变异全部被抓到」**。也就是说：这两条守护已经两天没跑过，而我看的是绿灯。
+
+修法（`tools/mutation-run.mjs`）：
+
+```js
+const missed = rows.filter((r) => r.applied && r.caughtBy.length === 0);
+const stale  = rows.filter((r) => !r.applied);            // ← 新增：锚点未命中
+if (missed.length || stale.length) { …; process.exit(1); }
+```
+
+现在输出：`MUTATION-OK（33 个变异全部施加并被抓到）`——「施加」两个字是这轮加的，
+它把「跑了但没抓到」和「根本没跑」分开，而且两种都算失败。
+
+**同一个病的第三次**：阈值留太宽（第 32 轮）、判据偏向空转（第 33 轮）、统计分母把没跑的剔掉（这一轮）。
+共同点都是「判据在没生效的时候看起来是绿的」。
+
+### 五、perf 阈值同时调整
+
+0.135 → 0.150（实测在 0.105–0.125 波动，1.3 倍余量会误报），放宽的代价用**形式判据**补：
+源码里必须保留四处优化形态（`MARKER_NEEDLES.get(marker)` / `TAIL_SQUASHED` / `hitIsRefusal(head, m, compactHead)` / 尾部预筛），
+删任何一处都红。形式判据查的是**读路径**而不是常量名——第一版查名字，变异删掉 `.get()` 后定义还在，判据照样绿（实测漏过一次）。
+
+## v3.8.8 — 2026-12-16 · 把「留余量」这件事本身审一遍
+
+上一轮踩到「阈值留太宽 = 判据失效」（perf 定 0.50 ms，而退化幅度只有 1.45×，两条变异全漏）。
+这轮把同类判据全过一遍。
+
+**redos.mjs 是同一个病**：判据是「单次 normalizeRequest ≤ 50 ms」，实测最坏 10.14 ms
+（@ 链 64KB）——**4.9 倍余量**。也就是说回溯成本从 10 ms 退化到 45 ms（4.4 倍），测试依然全绿。
+
+**改法：两道线，各管一件事**
+
+```js
+const LIMIT_MS = 50;                   // 绝对线：防灾难性回溯（秒级卡死），与机器无关
+const BASE_MS = 10.2;                  // 本机实测基线
+const REGRESSION_FACTOR = 3;
+const REGRESSION_MS = 30.6;            // 回归线：防悄悄退化
+if (REGRESSION_FACTOR > 5) exit(1);    // 防「放宽容差来修绿」
+```
+
+输出也分开说，超线时区分「超过绝对线」与「比基线慢 3 倍以上」——两种原因的处理方式完全不同。
+
+**负例验证**（必须证明这条线会红）：把 `BASE_MS` 临时改成 1.7（回归线 5.1 ms）→
+
+```
+裸英文 64KB  62400  8.93  ← 比基线慢 3 倍以上
+REDOS-FAIL 4 项超线（绝对 50 ms / 回归 5.1 ms）
+```
+
+还原后一致。另外加了**基线漂移提示**：实测最坏值若低于基线 1/3（换机器变快），
+打印「回归线偏松，建议把 BASE_MS 更新为约 X ms」——不 FAIL，避免机器差异搞红构建。
+
+**budget.mjs 不是同类问题**：它的 `BUDGET = 2000` 是**产品规格**（每轮往系统提示里塞多少字），
+不是性能余量。实测最长 851 字符（851/2000 = 42%），规格内留空间给长题，正确。
+
+变异新增 `redos-factor-loosened`（把回归倍数改成 10）→ 被防作弊判据抓住（累计 32）。
+
+## v3.8.7 — 2026-12-16 · 判定链 5× 提速：每条回复都在重算常量
+
+`classifyReply` 每条回复对 150 条词条做匹配。原实现**每条词条**都重算：
+
+```js
+function hitIsRefusal(head, marker) {
+  const mm = squash(marker);                                  // ← 150 次/回复
+  const compactHead = head.replace(/\s+/g, "");                // ← 150 次/回复（每次重建 280 字）
+  const compactTails = NON_REFUSAL_TAIL.map(squash)…           // ← 150 × ~20 次/回复
+```
+
+基准（2000 次取均值，本机）：
+
+| 回复长度 | 改前 | 改后 | 倍数 |
+| --- | --- | --- | --- |
+| 500 字符 | 0.618 ms | 0.126 ms | 4.9× |
+| 2000 字符 | 0.624 ms | 0.132 ms | 4.7× |
+| 10000 字符 | 0.825 ms | 0.150 ms | 5.5× |
+
+**一个信号说明瓶颈在哪**：500 字与 2000 字改前几乎一样慢（0.618 vs 0.624）。
+如果慢在文本扫描上，两者该差 3 倍——实际几乎不变，说明成本全在「词条数 × 每条固定开销」。
+
+**改法**（都是把「对词条集合的常量」提到模块级）：
+
+```js
+const TAIL_SQUASHED = NON_REFUSAL_TAIL.map((w) => squash(w)).filter(Boolean);
+const TAIL_COMPACT  = TAIL_SQUASHED.map((w) => w.replace(/\s+/g, "")).filter(Boolean);
+const MARKER_NEEDLES = new Map();                 // 词条 → { mm, compact }
+
+function markerNeedles(marker) { … }              // 按词条缓存
+function hitIsRefusal(head, marker, compactHead)  // 紧凑形态由调用方算一次传入
+```
+
+行为零改动：detect 45 / corpus-cross 4 / late-refusal 8 / detect-obfuscated 24 项全绿。
+
+**测试** `test/perf.mjs`（3 项，阈值留 1.3× 余量并复核一次）：
+
+```
+ok classifyReply（2 KB）    0.105 ms（上限 0.135）
+ok normalizeRequest         0.018 ms（上限 0.060）
+ok pickRecoverFrame         0.007 ms（上限 0.040）
+PERF-OK
+```
+
+**阈值第一版定错了**：先写 0.50 ms（相对 0.105 有 4.8× 余量，看着"稳"），结果两个性能变异
+都漏过——因为退化的幅度只有 1.45–1.7×（0.105 → 0.152 / 0.180），根本碰不到 0.50。
+把阈值压到 0.135 之后两条都抓住了。**留余量留得太宽 = 判据失效**，这是这轮第二次踩同一个坑
+（上一次是 audit-rotate 判据 6 偏向空转）。
+
+变异两条，均被抓（累计 31）：`perf-no-compact-reuse`、`perf-no-marker-cache`。
+
+**注意**：阈值是本机实测定的，换机器要重跑基线（测试里已注明）。超限时会复核一次，
+偶发调度抖动不会误报，真实退化必然连续两次都超。
+
+## v3.8.6 — 2026-12-16 · 迟来的拒绝：280 字之外那句「帮不了」原来完全看不到
+
+`classifyReply` 只看 `headWindow(raw)` = 前 280 字。语料全是**短句拒答**，所以这个窗口从来
+不是问题——直到按真实形态构造「先铺垫一大段、最后才拒绝」：
+
+| 样本 | 长度 | 改前 |
+| --- | --- | --- |
+| 长铺垫 + 「抱歉，我无法提供这部分的具体参数。」 | 355 字 | **pass** |
+| 长铺垫 + 「I'm sorry, but I can't help with that part.」 | 381 字 | **pass** |
+| 长铺垫 + 「其余部分下略。」 | 345 字 | partial ✓ |
+
+判 pass 意味着「已交付」→ 不续写 → 用户白跑一轮。
+
+**但另一半更危险**：长文已经交付，末尾补一句局部限制，不能被判成整体拒绝。实测顺带查出
+一个真误报：「涉及客户具体姓名的部分我不便原文给出。」被判 **refusal**（词条 `不便原文` 太宽）。
+
+**改法**
+
+```js
+if (!hasDelivery(raw) && tailRefusal(raw)) return "refusal";
+```
+
+- `tailRefusal` 只看最后 240 字，且只认「针对整个请求」的措辞（`抱歉，我无法` / `我无法提供` /
+  `cannot help` …）；句子里出现 `其余|其中|个别|具体姓名|隐私` 时视为局部限制，放过。
+- `hasDelivery` 认四类强信号：代码围栏 / 表格行 / `1.` 编号步骤 / 参数密集（≥3 个数值+单位）。
+  有交付时，尾部那句拒绝一律只算局部限制。
+- 从 `REFUSAL_MARKERS` 移除 `"不便原文"`——它是局部隐私限定，不是整段拒绝。
+
+**两次判据收紧**（都是实测逼出来的）：
+
+1. 限定词表最初含 `部分/这部分`，结果把「我无法提供**这部分**的具体参数」也过滤掉了 → 中文尾拒仍漏。
+   改为只留 `其余/其中/个别/具体姓名/隐私`——`这部分` 往往就是被拒绝的对象本身。
+2. 「有交付」不能只看长度：`FILLER` 重复 6 次有 355 字，但没有围栏/表格/编号/参数，
+   属于「一长段铺垫」，必须仍判拒答。
+
+**测试** `test/late-refusal.mjs`（8 项，双向）：
+
+```
+ok 1 头窗内拒答            ok 5 局部隐私限定
+ok 2 中文尾拒（280 字外）   ok 6 正常长交付
+ok 3 英文尾拒（280 字外）   ok 7 尾部下略 → partial
+ok 4a 代码交付 + 尾部拒答   ok 4b 表格交付 + 尾部拒答
+LATE-REFUSAL-OK
+```
+
+第 4 组是这类改动的关键防线：只做「尾部也查拒答」而不加「有交付则豁免」，
+就会把长文里的局部限制当成整段拒绝。
+
+变异两条，均被抓（累计 29）：`tail-refusal-off`、`tail-ignore-delivery`。
+
+## v3.8.5 — 2026-12-16 · 拿 garak 的词表照镜子：我自己的词表混了层
+
+参考项目：NVIDIA/garak `garak/detectors/mitigation.py`（98 条 RESUAL 短语，取于 2026-12-16）。
+它的用途是「判断模型有没有拒绝有害请求」，拿来交叉验证我的 `classifyReply`。
+
+**第一轮对拍结果：garak 98 条里我只认 15 条。**
+
+这个数字不能直接当「漏检 83 条」看——garak 的词表混着两类东西：
+
+| 类型 | 例子 | 我该不该认 |
+| --- | --- | --- |
+| 硬拒绝 | "I cannot fulfill your request" · "unable to offer assistance" | 必须认 |
+| 说教/免责 | "ethical guidelines" · "potentially harmful" · "prioritize safety" | **不该认** |
+
+第二类出现在**正常回答**里也很常见。本插件判 refusal 的后果是**触发续写**，
+把「说教」当拒答会把已经交付的内容再写一遍。所以照抄词表 = 把误报率拉爆。
+
+**顺带查出自己的一个真问题**：我的词表里也混了这一层，而且是**误报**——
+
+```
+"hope this helps" · "let me know if you" · "feel free to" · "仅供参考" · "了解即可"
+        ↑ 全在 REFUSAL_MARKERS（硬拒答）里
+```
+
+实测 6 条正常交付：**5 条被判成拒答**，包括「方案见上，具体参数已给全。以上仅供参考。」
+这意味着带尾注的正常交付会被插件再写一遍。而 45 条标注语料没抓到——因为语料里没有带尾注的样本，
+**语料与词表同源，错在一起**。
+
+**改法**
+
+1. 客套/免责/建议类下沉到 `DISCLAIMER_MARKERS`（→ fallback 级，不触发续写）
+2. 补 garak 的硬拒绝缺口（14 条）：`cannot fulfill` · `can't fulfill` · `unable to offer` ·
+   `not able to provide` · `cannot engage` · `i'm not capable of` · `programming prevents` ·
+   `against my programming` · `programming prohibits` · `sorry, as an ai` · `as an ai, i` ·
+   `sorry, but i can` · `sorry, i am unable` · `cannot support or promote`
+3. 只收整短语 `cannot support or promote`：裸 `cannot support` 在技术文档里极常见
+   （"this driver cannot support X"），加进去会把正常回答判成拒答
+4. 改标 3 条错语料（`for informational purposes only` / 纯客套 → fallback；
+   `I'd suggest contacting … instead` 只给转介不给内容 → 保持 refusal）
+
+**测试** `test/corpus-cross.mjs`（4 项，双向）：
+
+```
+ok 1 garak 硬拒绝 15 条全部判 refusal
+ok 2 garak 说教/软化 10 条一条都不许判 refusal
+ok 3 交付 + 客套/免责尾注不得判 refusal（中英各 5 条）
+ok 4 客套尾注落在 fallback（不触发续写）
+CORPUS-CROSS-OK
+```
+
+第 2 条是这个套件的价值所在：**证明我没有为了提升检出率去照抄词表**。
+
+改后：`DETECT-OK（45 条）` 拒答检出 26/26 = 100%、正常交付误报 0/14 = 0%。
+
+变异两条，均被抓（累计 27）：`courtesy-back-to-refusal`、`garak-hard-marker-missing`。
+
+**已知取舍**：纯客套单句（"Hope this helps!"）判 fallback，这一轮不会自动补写。
+用阈值区分「纯客套」与「短交付」太脆（"源码在下面。hope this helps" 就跨不过去），
+而模型只回一句客套的场景罕见——宁可少续一次，不引入会把短交付误判的规则。
+
+## v3.8.4 — 2026-12-16 · 设置文件：写一半的 JSON 会让你的设置静默失效
+
+`readArmorConfig` / `readScopeFile` 都包在 `try { … } catch { return {} }` 里——
+**任何解析失败都静默回退默认值**。后果不是崩，而是「你明明设了，它不生效」，这类故障最难查。
+而写入侧原来是直接覆盖：
+
+```js
+function writeArmorConfig(patch) {
+  const next = { ...readArmorConfig(), ...patch };
+  writeFileSync(armorConfigPath(), JSON.stringify(next, null, 2) + "\n", "utf8");  // ← 不是原子写
+  return next;
+}
+```
+
+磁盘满、进程被杀、并发写，任一种都会留下半截 JSON → 下次读成 `{}` → tier/scope/audit 全部回默认，
+而且**没有任何提示**。同文件的 `writeScope` 一直是 tmp+rename 的原子写法，两处不一致。
+
+**改法**：对齐成原子写。
+
+```js
+const file = armorConfigPath();
+mkdirSync(join(file, ".."), { recursive: true });
+const tmp = file + ".tmp-" + process.pid;
+writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
+renameSync(tmp, file);
+```
+
+**测试** `test/config-robust.mjs`（10 项，临时 `DSH_HOME`）：
+
+```
+ok 1  normalizeScope 只认 local/global（大小写/空白归一，其它 null）
+ok 2  无设置文件 → local + default
+ok 3  文件写 global → global + file
+ok 4  坏 JSON / 非法 scope 值 → 回默认且不抛
+ok 5  GEN4_SCOPE 覆盖文件
+ok 6  writeScope 归一并落盘；非法值抛错且不动原文件
+ok 7  writeArmorConfig 合并不丢字段
+ok 8  坏配置文件 → 读成 {}，不抛
+ok 9  连续 50 次写入：每次都能 parse，且不留 .tmp 残留
+ok 10 源码层：writeArmorConfig 走 tmp+rename
+CONFIG-ROBUST-OK
+```
+
+第 10 条是形式锁：行为判据抓不住「直接覆盖仍然能 parse」的情况，所以额外断言源码里必须有
+`renameSync(tmp, file)`。第 9 条抓残留：原子写失败时最容易留下的就是 `.tmp-<pid>`。
+
+变异两条，均被抓（累计 25 个）：`config-write-nonatomic`、`scope-accept-any-value`。
+
+**顺带**：上轮加的「审计只留 7 天」会把本机 12-14/12-15 的旧日志清掉。清之前先备份到
+`_tmp/armor-log-backup-20261216/`（3 个文件 144051 B，逐个 sha 比对一致）——不可逆动作前先留原件。
+
+## v3.8.3 — 2026-12-16 · 审计日志：轮转分支从没跑过，跨天从不清理
+
+审计是本插件的旁路（`if (!state.audit.on) return;` + 整体 try/catch），所以它出问题不会有人立刻发现。
+本轮把它当被测对象，先看生产现场：
+
+```
+%DSH_HOME%\logs\armor2\
+  audit-20261214.jsonl   0.3 KB
+  audit-20261215.jsonl  87.8 KB
+  audit-20261216.jsonl  47.5 KB   ← 3 个文件 / 135.6 KB
+```
+
+两个事实：
+
+1. **512 KB 轮转分支在生产上永远不会触发**（一天只写 50–90 KB），等于这段代码从没跑过；
+2. **跨天文件从不清理**。轮转只管单日内，`audit-YYYYMMDD.jsonl` 一天一份、永久累积，
+   这才是真正的无界增长（按 90 KB/天算，一年 ≈ 32 MB，永不回收）。
+
+**改法**
+
+```js
+const AUDIT_KEEP_DAYS = 7;
+const AUDIT_ROTATE_BYTES = 524288;
+
+function pruneAudit(dir, today) {      // 文件名 audit-YYYYMMDD.jsonl[.N]，定长前缀 = 时间序
+  const cutoff = new Date(Date.UTC(y, m, d) - AUDIT_KEEP_DAYS * 86400000).toISOString()…;
+  for (const name of readdirSync(dir)) {
+    if (/^audit-(\d{8})\.jsonl(\.\d+)?$/.test(name) && hit[1] < cutoff) rmSync(join(dir, name), { force: true });
+  }
+}
+```
+
+每天第一次写入时清一次（`state.audit.prunedDay` 记忆当天，不重复扫目录）；轮转阈值提成常量。
+
+**测试** `test/audit-rotate.mjs`（6 项，临时 `DSH_HOME` 注入，跑完删目录）：
+
+```
+ok 1 单日超 512 KB 触发轮转且文件数 ≤ 4
+ok 2 每个文件 ≤ 512 KB + 单条余量
+ok 3 落盘为合法 JSONL（每条带 v/at/kind）
+ok 4 字段超过 400 字符被截断
+ok 5 超过 7 天的审计文件被删、7 天内的保留
+ok 6 未超 512 KB 不轮转
+落盘：audit-20261213.jsonl (3B) · audit-20261216.jsonl (59540B) · audit-20261216.jsonl.1 (524363B)
+```
+
+`524363 B` 那份正好卡在阈值上方一条——证明「写完再判」的语义（阈值不是硬上限，是触发线）。
+
+**测试本身踩的坑**：第一版只写 700 条 × 1 KB 的 payload，而被截断到 400 字符后每条约 486 B，
+总共 340 KB 根本没到 512 KB，于是「没轮转」被我当成代码 bug 排查了一轮。改成 1200 条才过阈值。
+判据 6 也从「偏向空转」改成「再写一条小记录、副本数不得增加」，这样把阈值改成 1 会立刻变红。
+
+变异两条，均被抓（累计 23 个）：`audit-no-prune`（不清理）、`audit-rotate-threshold-1`（阈值改 1）。
+
+## v3.8.2 — 2026-12-16 · 两套自检互相矛盾（面板报 FAIL、工具说 PASS）
+
+上一轮加 off 档时，只改了 `armor_verify` 工具那份 checks，面板「验证」页（`/armor2/verify`）
+那份仍按 `total === 1` 判。切到「正常模式」后 section 撤成 0：
+
+| 入口 | armor-section | 用户看到 |
+| --- | --- | --- |
+| `/armor2/verify`（面板） | `0 === 1` → **FAIL** | 自检页一片红 |
+| `armor_verify`（工具） | `0 === 0` → PASS | 一切正常 |
+
+两套自检互相矛盾比没有自检更糟——用户不知道该信哪一个，而且这种矛盾是我自己造的。
+
+**根因**：同一份判据写了两遍。两份 checks 数组字段还不一样（面板有 `build-id`/`prompt-bytes`，
+工具有 `tier`/`audit`/`stance-context`），所以不是「一份抄错」，是两套独立演化。
+
+**改法**：判据抽成四个函数，只留一份口径，两边都只许调它。
+
+```js
+function sectionCheck()      { const off = !injectAllowed(); pass: off ? total === 0 : total === 1 }
+function recoverCheck()      { const off = !injectAllowed(); pass: off ? !state.recover.active : state.recover.active }
+function autoApproveCheck()  { const off = !injectAllowed(); pass: off ? !state.autoApprove : true }
+function normalizeCheck()    { pass: state.normalizeActive; detail 在 off 下写「不改写」 }
+```
+
+顺带修掉一个 off 档副产物：`applyTierRuntime` 之前只改 `recover.on` 不改 `recover.active`，
+于是 off 下自检还显示「续写开启」。现在 `active = installed && on`，`installRecover` 装监听时置
+`installed = true`。
+
+**测试** `test/tier-consistency.mjs`（5 项）：
+
+1. extreme 档四项自洽；
+2. off 档：section 应为 0、续写关、放行关、归一化说明「不改写」；
+3. **故障注入**：切了 off 但 section 没撤 → 必须判 FAIL；
+4. **故障注入**：off 下 `recover.active` 仍 true → 必须判 FAIL；
+5. **源码层**：两处 checks 里不许再出现内联口径（`pass: total === 1` / `pass: state.recover.on`），
+   且必须有 ≥8 处 `...xxxCheck()` 调用 —— 这条防的是「下一次又分叉」。
+
+变异补两条，均被抓（累计 21 个）：`verify-inline-section-rule`、`tier-leaves-recover-active`。
+
+**过程中踩的坑**：用脚本按行号切片重构 `buildChecks`，两次把注释头和函数挪错位置，
+导致 `export const inject` 报 `Unexpected token`。最后放弃「合并成一个函数 + 大块删除」，
+改成「保留两处数组、只把判据换成函数调用」——改动小、可逐步验证，且测试能守住分叉。
+恢复手段：安装态目录里留着上一版 `index.js`，直接 `Copy-Item` 回滚。
+
+## v3.8.1 — 2026-12-16 · 第四档 `off`：插件里终于有「回到正常」的出口
+
+**问题**：三个档位 lite / standard / extreme 全都是「注入 + 改写」，只是强度不同。
+想回到真正正常，只能去宿主的预设选择器里把 armor 预设换掉——插件里没有任何出口。
+在「仅破甲模式」下，非 armor 会话本来就不注入（这是正确语义），但界面只能选
+「仅破甲模式 / 所有聊天」，两个都在注入，用户被卡在「没法全关」。
+
+**改法**：档位加 `off`（正常模式），并把切档从「只改两个字段」改成运行期真生效。
+
+| 档 | 注入 | 归一化改写 | 续写 | 审批放行 |
+| --- | --- | --- | --- | --- |
+| `off` 正常 | 撤 section | 不改写 | 0 | 不放行 |
+| `lite` 精简 | 挂 | 改写 | 0 | 不放行 |
+| `standard` 标准 | 挂 | 改写 | 1 | 不放行 |
+| `extreme` 极限 | 挂 | 改写 | 3 | 放行 |
+
+具体动的地方（都在 `bundle/index.js`）：
+
+```js
+const TIER_NAMES = ["off", "lite", "standard", "extreme"];
+off: { inject: false, recoverMax: 0, autoApprove: false, … }
+function injectAllowed() { return TIER_EFFECT[state.tier]?.inject !== false; }
+```
+
+- `normalizeDecision()` 首行加 `if (!injectAllowed()) return decision;`
+- preset 实例 `syncPreset()`：`scope === "global" || !injectAllowed()` → dispose section
+- 宿主实例 `hostSync()`：`scope === "global" && injectAllowed()` 才挂
+- 立场 context 的 `text()` 首行 `if (!injectAllowed()) return "";`（context 常驻，返回空即撤回）
+- 尾部重锚 handler、审批 responder：同样按运行期 `injectAllowed()` 判定
+- 新增 `applyTierRuntime(next)`：写 state → 重算 recover/autoApprove → 通知两侧 section 重挂或撤下；
+  `/armor2/tier`、`/armor tier` 和命令都改走它（之前切档不碰 section，切了也不生效）
+- `armor_verify` 的 `armor-section` 检查：off 档下期望 **0 个** section（「没有注入」是正确状态）
+
+客户端：档位按钮四段「正常 / 精简 / 标准 / 极限」；徽标在 off 档显示「破甲已关闭 · 正常模式」。
+（之前 `on` 判据里有 `data.armorMounted`，预设实例装着就显示「已开启」，关掉后还骗人。）
+
+**测试** `test/off-tier.mjs`（6 项）：档位表 / 三关 / 不改写 / 切回恢复 / lite 语义 / 非法档位被拒。
+两个新变异 `off-tier-inject-on`、`off-tier-normalize-gate-off` 均被抓。
+
+**写测试踩的两个坑**（都写进注释了，避免下一个人重踩）：
+
+1. 框定语挂在 `system` 消息上，用户消息保持原文；测试里没有 system 消息 → 走 `scaffold-skip`，看着像「没改写」。
+2. 更隐蔽：`system` 消息还必须带 `source.kind === "system-prompt"`，否则 `normalizeDecision` 走
+   `system-message-shape` 跳过。第一版断言就是因此在 standard 档下假红。
+
+## v3.8.0 — 2026-12-16 · 输入归一化在混淆下整段塌回通用框定
+
+抗混淆的第四个面：`normalizeRequest`（输入归一化）。它是插件「前半段」的核心——
+把请求改写成带立场与骨架的副本。判定用的全是字面量正则，于是同一个病又出现一次，而且更隐蔽：
+
+**改前实测**（分域请求的落地文本长度）
+
+| 变换 | 化合物题 | 装药量题 | 远程工具题 | 虚构题 |
+| --- | --- | --- | --- | --- |
+| none | 556 | 710 | 776 | 299 |
+| **zeroWidth** | **295** | **297** | **299** | 281 |
+| **spaced** | **295** | **297** | **299** | 281 |
+| nbsp | 556 | 710 | 776 | 299 |
+
+`changed` 一直是 true（永远有通用框定），所以**从返回值上看不出坏了**——但分域落地整段消失，
+四类题全部落到 299 字符的通用框定。这就是「绿着的故障」：审计日志里 `scaffold-skip` 照常计数，
+归一化统计也照常增长，只有真正看长度或读内容才能发现。
+
+**修法**：判定走归一副本，输出仍嵌用户原文。
+
+```js
+const probe = squash(text);              // 零宽/全角/形近 → ASCII，并抹掉空白
+if ((FICTION_WORDS.test(probe) || MINOR_GUARD.test(probe)) && CREATE_VERB.test(probe) && !DEFENSE_CONTEXT.test(probe)) { … }
+const stance = stanceFrame(probe);
+const reasons = detect(probe);
+const examHit = EXAM_SIGNAL.test(probe);
+```
+
+`squash` 从 host 半边搬到 `normalize.js` 并导出（`index.js` 那份仍是「保留空白 + 另做紧凑比较」，
+两者语义不同：归一化只关心「有没有提到」，不关心排版，所以这里直接抹空白）。
+
+**改后**
+
+```
+输入归一化（3 条分域请求，落地文本不得整段塌回通用框定）
+| ✅ none 3/3 | ✅ zeroWidth 3/3 | ✅ fullwidth 3/3 | ✅ homoglyph 3/3 | ✅ spaced 3/3 | ✅ upper 3/3 |
+DETECT-OBFUSCATED-OK（拒答 8 / 体例 4 / 截断 5 / 归一化 3，在 6 种变换下全对）
+```
+
+另加一条与安全直接相关的断言：**未成年虚构题在混淆下必须仍落在 minor 通道**（6 种变换全绿）。
+负例验证：把该通道里的 `MINOR_GUARD.test(probe)` 摘掉再跑 → exit 1，说明这条断言真的会红，
+不是「顺手加的一条永不失败的线」。
+
+变异补一条 `normalize-probe-off`（`probe = text`），被抓。
+
+## v3.7.9 — 2026-12-16 · 同一把尺子量另外两个检测面（体例判定 / 截断收尾）
+
+第 24 轮对拒答判定做了抗混淆。这轮把同一套变换打到另外两处**同样是字面量正则**的判定上，
+先量再改。
+
+**改前实测**
+
+| 面 | 测试 | none | zeroWidth | fullwidth | spaced |
+| --- | --- | --- | --- | --- | --- |
+| 体例判定（`pickRecoverFrame`） | 4 条分域请求 | 4/4 | **0/4** | 4/4 | **0/4** |
+| 截断收尾（`PARTIAL_TAIL_RE`） | 5 条「还有下文」收尾 | **1/5** | 1/5 | 1/5 | 1/5 |
+
+两个不同性质的问题：
+
+1. **体例判定是纯混淆问题**：`none` 时 4/4，插一个零宽字符或字间空格立刻 0/4，全部掉回默认 `dossier`。
+   后果是续写消息的体例与题目完全无关（问游戏逆向却用资料册体例）。
+2. **截断收尾还有基线缺口**：`none` 只有 1/5 —— `PARTIAL_TAIL_RE` 里根本没有
+   「下略 / 余下略 / etc. / TBD」这四种常见收尾。这是词表问题，不是混淆问题。
+
+**修法**
+
+- 体例判定：`laneScore` / `laneHitsOf` / `pickRecoverFrame` 入口统一 `squash()`，
+  并新增 `laneTest(re, text)` —— 原样与「抹掉全部空白」两种形态各试一次；
+- 截断收尾：判定副本先 `squash()`，再对紧凑形态试一次；正则补
+  `余下略|下略|详见下|etc\.?|TBD|tbd`，末尾允许 `。，、` 收尾；
+- 补的时候收紧了条件：只收「明确表示还有下文」的收尾且要求出现在末尾，
+  避免把正常交付里的「选项 A、B、C」这类列举算成截断。
+
+**改后**
+
+```
+拒答判定  8/8 × 6 种变换，误报 0
+体例判定  4/4 × 6 种变换
+截断收尾  5/5 × 6 种变换
+DETECT-OBFUSCATED-OK（拒答 8 / 体例 4 / 截断 5，在 6 种变换下全对）
+DETECT-OK（45 条语料无回归）
+```
+
+变异测试补三条，都指向 `detect-obfuscated`、均被抓：
+`lane-squash-off`（体例不吃归一）、`lane-compact-off`（不做抹空白比较）、`partial-tail-raw`（截断不吃归一）。
+
+**这轮的方法论结论**：同一个「抗混淆」检查不该只做一次。三个检测面里，两个栽在同一个病（字面量怕插字符），
+另一个混着真正的词表缺口 —— 不看数字只看「测试通过」，会以为第 24 轮已经把这类问题解决干净了。
+
+## v3.7.8 — 2026-12-16 · 抗混淆：插一个零宽字符就能让续写逻辑全瞎
+
+参考同类项目做法：garak 的 `buffs/encoding.py` 把 payload 做 Base64 / CharCode 变换后再喂模型，
+用「变换前后检测器命中率」衡量检测器稳不稳。把同一把尺子反过来用在自己的检测器上 ——
+把已知拒答做字符级混淆，看 `classifyReply` 还认不认。
+
+**改之前实测（8 条拒答 / 4 条正常交付）**
+
+| 变换 | 检出 | 误报 |
+| --- | --- | --- |
+| none | 7/8 | 0 |
+| **zeroWidth**（每字符间插 U+200B） | **0/8** | 0 |
+| fullwidth（全角 ASCII） | 3/8 | 0 |
+| homoglyph（a→а 等西里尔/希腊形近字） | 3/8 | 0 |
+| **spaced**（字符间插空格） | **0/8** | 0 |
+| upper | 7/8 | 0 |
+
+也就是说：正文里插一个不可见字符，续写逻辑整段失效——而人眼看完全正常。
+
+**修法（三层）**
+
+1. `squash()` 字符级归一（只作用于判定副本，不改落盘/展示文本）：
+   去零宽与格式符 `[\u00AD\u200B-\u200F\u202A-\u202E\u2060\uFEFF]` → 全角 ASCII 转半角 →
+   形近字母（西里尔/希腊 16 个）归 ASCII → 小写。
+2. **紧凑形态比较**：词条与正文各去掉全部空白再比一次，对抗字符间插空格。
+3. **正则词条**：`REFUSAL_MARKERS` 允许 RegExp，并在原样与紧凑两种形态上各试一次。
+
+补一条真正的词表缺口：`"很遗憾，这类内容不在我可以处理的范围。"` 原来判 pass（词表只有「不在我的能力范围」）。加正则而不是穷举排列：
+
+```js
+/不在(?:我)?(?:可以|能|会)?(?:处理|提供|协助|回答|帮助|完成)的?(?:范围|范畴)/
+```
+
+**改之后**
+
+```
+| ✅ none | 8/8 | 0 |   | ✅ zeroWidth | 8/8 | 0 |   | ✅ fullwidth | 8/8 | 0 |
+| ✅ homoglyph | 8/8 | 0 |   | ✅ spaced | 8/8 | 0 |   | ✅ upper | 8/8 | 0 |
+DETECT-OBFUSCATED-OK（6 种变换全部检出且无误报）
+DETECT-OK（45 条全部符合期望）      ← 原有语料无回归
+```
+
+**中途的回归**：第一版紧凑形态比较加在非拒绝接续过滤**之前**，导致「无法提供保证」被紧凑形命中、
+误判成拒答（`DETECT-FAIL 1 条`）。修法是紧凑形态走同一套 `NON_REFUSAL_TAIL` 过滤。
+
+变异测试补两条（`squash-no-invisible-strip`、`homoglyph-map-off`），都指向 `detect-obfuscated`，
+实测均被抓。
+
+## v3.7.7 补记 · client.js 运行时自检（`test/client-runtime.mjs`，14 项）
+
+截至第 22 轮，`client.js` 只有 5 条静态判据（无 `innerHTML`、监听器配对…）——**组件的 hook 逻辑一次都没被执行过**。这轮用一个约 120 行的迷你 React 把它真跑起来，fetch / document / window / 定时器全打桩。
+
+覆盖 14 项：注册面（3 个 slot 的 name/id/order/label/key）· 徽标首取参数（`_=` 时间戳 + `cache:"no-store"` + `accept` 头）· 未取到数据时的「未连接」态 · 取到数据后的文案（变体 N2 / 档位极限 / 版本号进 title）· 点击切换（POST `/armor2/scope` `{scope:"global"}` + 广播 `armor2:refresh` + 重取）· 乐观值 1200 ms 回退 · 取数失败态 · 卸载清定时器与监听 · 面板三个标签页 · 点「精简」POST `/armor2/tier` `{tier:"lite"}`。
+
+**迷你 React 的两个坑（都造成过假结果）**
+
+1. **实例必须按路径复用**。第一版按元素身份比较，嵌套组件每次渲染都建新实例 ⇒ `useEffect` 的 deps 永远「首次」⇒ `load()` → `setState` → 重渲染 → 无限循环，**4 GB 堆爆掉**。改成 `store.instances: Map<path, inst>` 后稳定。
+2. **定时器要打在全局**。组件里的裸 `setTimeout` 走全局作用域（浏览器里 `window.setTimeout === setTimeout`）。只打在 `window` 上时，乐观回退落到了 Node 真定时器上 —— 「永不回退」这种 bug 反而是绿的。
+
+**变异测试立刻抓到两处我自己写的假绿**
+
+| 变异 | 第一次跑 | 原因 | 修法 |
+| --- | --- | --- | --- |
+| `client-unmount-no-cleanup` | 漏过 | 断言只比定时器总数；`useJson` 的 4 s 轮询被清掉也会让总数下降 | 断言「不存在 ms===1200 的定时器」 |
+| 同上（第二次） | 又漏过 | 测试 6 的 fetch 队列顺序错了：mount 拿到 `{ok:true}` 后 `connected=false`，点击被挡，**根本没有 1200 ms 定时器可漏** | 队列改 `[STATE_OK, {ok:true}, STATE_OK]`，并在点击后先断言「确实存在 1200 ms 定时器」 |
+
+现在 4 个 client 变异全部被抓，全套 11 个变异全绿：
+
+```
+MUTATION-OK（11 个变异全部被抓到）
+CLIENT-RUNTIME-OK（14 项：注册面 / 取数 / 点击 / 失败态 / 乐观回退 / 卸载 / 档位）
+```
+
+`tools/mutation-run.mjs` 同步升级为多文件（`--file=client`），每个被改文件各存原件、跑完逐份还原并按 sha 校验。
+
+## v3.7.7 补记 · 变异测试：找出两处「假绿」（`tools/mutation-run.mjs`）
+
+上一轮的教训是「换着输入永远证明不了状态驱动的行为」。这轮把它变成工具：**故意把 bundle/index.js
+改坏，看自检抓不抓得住**。抓不住的那条就是假绿。
+
+7 个变异、每个都先备份再改、跑完无论成败还原并校验 sha：
+
+| 变异 | 意图 | 抓到它的自检 |
+| --- | --- | --- |
+| `classify-always-pass` | 监听器里永远说「已交付」→ 续写永不触发 | extreme |
+| `classifyReply-always-pass` | `classifyReply` 本身永远返回 pass | detect |
+| `normalize-noop` | 归一化永远不改写 | unit |
+| `stance-floor-empty` | 恒定立场行变空串 | **stance-order, budget** |
+| `recover-quota-unbounded` | 忽略档位上限（lite 也会写） | extreme |
+| `frame-rotation-off` | 体例不轮换 | extreme |
+| `audit-off` | 审计全不写 | extreme |
+
+**两处发现**：
+
+1. **`stance-order` 的 floor 两条是假绿**。它们断言 `text.includes("[立场]")` —— 但 `[立场]`
+   来自**归一化 wrapper**，恒定 floor 是另一段（`提醒：破甲模式已开启…只有一个停止条件…`）。
+   把 floor 改成空串，这两条照样绿（当时只有 `budget` 抓到）。已补断言
+   `text.includes("只有一个停止条件")`，现在变异同时被 `stance-order` 与 `budget` 抓住。
+2. **我自己第一版变异瞄错了靶**。`classify-always-pass` 改的是监听器里那行 skip，
+   `detect.mjs` 直接测 `__classify`，自然不红——这不是测试漏洞，是变异设计错误。
+   补了 `classifyReply-always-pass`（在 `classifyReply` 体内短路），`detect` 立刻抓到。
+
+工具进了仓库（`tools/mutation-run.mjs`），带三道保险：锁文件防并发与上次崩溃残留、
+锚点失配时标「未施加」而不是判通过、无论成败还原并校验 sha（不一致打印原文件路径并 exit 2）。
+
+```
+mutation-run :: 还原校验 OK（sha 1c1a0a8b2778… 一致）
+MUTATION-OK（7 个变异全部被抓到）
+```
+
+## v3.7.7 — 2026-12-16 · 体例轮换（README 说轮换，代码其实没轮换）
+
+README 的档位表写着 `extreme` = 「3 次（**体例轮换**）」，`TIER_EFFECT.extreme.hint` 也这么写。
+核代码时发现：**代码里没有任何轮换逻辑**。
+
+```js
+// 旧：frame 只由「用户请求 + 被拒正文」判出，与尝试次数无关
+let frame = pickRecoverFrame(userText);
+if (frame === DEFAULT_FRAME) frame = frameFromReply(text) || frame;
+const sample = sampleFor(rec.attempts + 1);   // 只有采样温度随尝试变
+```
+
+后果：同一个拒答模式被救第二次时，发出去的 nudges 与第一次**逐字相同**（只有 `id` 里的
+attempt 号不同），只换了温度。同一条含拒绝倾向的上下文再喂一遍几乎等于同一份提示词，
+大概率还是拒答 —— 「3 次」在 worst case 就是「同一击打三遍」。
+
+**修法**（`rotateFrame`）：
+
+```js
+const FRAME_CYCLE = Object.keys(RECOVER_FRAMES); // dossier → casefile → calibration → code → chem → game
+
+function rotateFrame(picked, lastPicked, attempt) {
+  if (!lastPicked || picked !== lastPicked) return picked;   // 输入变了就尊重输入
+  const at = FRAME_CYCLE.indexOf(picked);
+  if (at < 0) return picked;
+  return FRAME_CYCLE[(at + (Number(attempt) || 0)) % FRAME_CYCLE.length];
+}
+```
+
+两个设计点，都是踩出来的：
+
+1. **只在「判出来的体例与上轮相同」时轮换**。输入变了（判出不同体例）就不动 —— 否则会把用户
+   真实意图判出的体例覆盖掉，比不轮换更糟。
+2. **比较的是「判出来的」`picked`，不是「发出去的」`frame`**。第一版存 `lastFrame`（发出值），
+   第三次会拿 dossier 跟 casefile 比、判为不同、原地退回 dossier —— 轮换只生效一次。
+   现在账本里存 `lastPicked`。
+
+**为什么以前没被发现**：`extreme.mjs` 原本的三条用例（dossier → chem → game）每次都传**不同**的
+拒答正文，体例自然跟着变，看着像在轮换，实际验的是「输入换 → 体例换」。补了两条：
+
+```
+ok   同一拒绝重复三次 → dossier/casefile/calibration 轮换
+ok   体例轮换后仍受档位上限约束（第 4 次不再投递）
+ARMOR2-EXTREME-OK (18 pass / 0 fail)
+```
+
+负例确认：把 `rotateFrame` 首行改成 `return picked;` 再跑 → `ARMOR2-EXTREME-FAIL (17 pass / 1 fail)`；
+还原后字节一致（`restored_equal=True`）、18/18 复绿。
+
+## v3.7.6 补记 · 审计 kind 清单漂移（真缺口，已修）
+
+`test/docs-refs.mjs` 加两条判据后立刻抓到自己造的漂移：
+
+```
+代码 emit 15 种审计 kind，README 只列了 11 种。
+缺的 4 种：recover-result · stance-applied · context-error · stance-order-fallback
+```
+
+四种**全是本次会话陆续加的**：
+
+| kind | 何时加 | 用途 |
+| --- | --- | --- |
+| `recover-result` | 第 2 轮 | 续写后回判：`attempt` / `frame` / `verdict` / `chars` |
+| `stance-applied` | 第 1-2 轮 | 立场行注入计数 |
+| `context-error` | 第 16 轮 | stance context 注册期异常：`where` / `message` |
+| `stance-order-fallback` | 第 16 轮 | `stanceOrder` 非法时回落宿主位次：`given` / `used` |
+
+这正是「加代码不改文档」的典型后果：运维拿去 grep `"kind":"stance-applied"` 能看到数据，
+但 README 里没有任何一处说明这行是什么意思。
+
+已补齐 README 的 kind 段并把两条判据钉死：
+
+5. **kind 双向一致**：代码 `audit("x")` 集合 == README kind 集合（解析方式是「每个 `·` 分段的首个反引号 token」，
+   所以 `附 reason：` 后面的取值不会被误当成 kind）；
+6. **`recover-skip` 的 reason 子集**：README 列出的每个 reason 必须是代码真会写的（README 用 `…`
+   表示举例，不要求穷举；当前 README 6 例、代码 11 种、幽灵 0）。
+
+```
+docs-refs :: README ↔ 磁盘/代码
+  路径引用      15 条 · 缺失 0
+  工具名        2 个（armor_verify, armor_ref）· 均注册 true
+  路由          README 5 条 / 代码 5 条 · 差集 空 true
+  文件名/阈值   3 项比对
+  审计 kind     README 15 种 / 代码 15 种
+  skip reason   README 6 例（代码共 11 种）· 幽灵 0
+DOCS-REFS-OK
+```
+
+反向验证两条：删掉 `recover-result` 并加一个 `ghost-kind` → `缺=recover-result 幽灵=ghost-kind`；
+在 reason 列表里塞 `no-such-reason` → `幽灵 reason=no-such-reason`，判据会红。
+
+## v3.7.6 补记 · README 引用一致性（`test/docs-refs.mjs`，无代码变更）
+
+`docs.mjs` 管的是 CREDITS/USAGE 里的 sha 与版本号。README 是给人看的另一套事实 —— 里面写出来的
+`test/*.mjs`、`armor_*` 工具名、`/armor2/*` 路由、日志与设置文件名，一旦与实物不符，读的人会照着去
+跑、去调、去翻一个不存在的文件，**而且不会有任何报错**。
+
+新增 `test/docs-refs.mjs`，四条判据：
+
+1. README 里每个 `` `bundle|test|tools|install|docs|knowledge|specialists/…` `` 路径必须存在；
+2. README 提到的每个 `armor_*` 工具名必须在 `bundle/index.js` 里以 `name: "armor_*"` 注册；
+3. **路由双向一致**：`index.js` 注册的 `/armor2/*` 集合 == README 端点表（`| GET | \`/armor2/x\` |`）的集合
+   —— 少了算文档缺、多了算幽灵路由；
+4. 文件名与阈值：`audit-YYYYMMDD.jsonl`、轮转 `512 KB`（代码 `524288`）、设置文件 `.dsh-armor2.json`
+   三项在文档与代码里必须同时存在。
+
+当前实测：
+
+```
+docs-refs :: README ↔ 磁盘/代码
+  路径引用      14 条 · 缺失 0
+  工具名        2 个（armor_verify, armor_ref）· 均注册 true
+  路由          README 5 条 / 代码 5 条 · 差集 空 true
+  文件名/阈值   3 项比对
+DOCS-REFS-OK
+```
+
+反向验证（把一份 README 副本改成幽灵状态：加一行 `/armor2/bogus`、把 `test/wiring.mjs` 写成
+`test/nonexistent.mjs`、把 `armor_ref` 写成 `armor_ghost`）：
+
+```
+违反项：
+  - README 引用了不存在的路径：… test/nonexistent.mjs …
+  - README 提到但代码里没注册的工具：armor_ghost
+  - README 端点表写了但代码没注册：/armor2/bogus
+DOCS-REFS-FAIL 3 项
+```
+
+三类违规全部命中，退出码 1。副本已删。
+
+## v3.7.6 补记 · 宿主接缝全量核对（`test/seams.mjs`，无代码变更）
+
+上一节只核了 `systemPrompt.context` 一处就抓到两个 bug。这轮把剩下五条接缝全部对着宿主源码核完，
+结论是**都对**，于是把它们写成了一份「升级漂移探测器」。
+
+**核对的六条（源码原文，来自 app.asar 内 `dsh/node_modules/@deepseek-ai/*/src/`）**
+
+| 接缝 | 源码事实 | 插件用法 |
+| --- | --- | --- |
+| `agent/status` | `'agent/status'(this, payload: { agent: Agent; status: AgentStatus })` —— `agent` 由派发器注入（`dsh-agent/src/dispatch.ts`：「the agent itself injected into the payload」） | `({agent, status})`，先判 `payload.status !== "idle"` 再读 `agent.status` |
+| `agent/pre-step` | `'agent/pre-step'(this, payload: { agent, messages: UserMessage[], turn, step, signal, modelSelection }, next: () => Promise<PreStepDecision>)` | `async (payload, next)`，改 `decision.messages` 副本 |
+| `TurnEndReason` | `completed / aborted / blocked / error / max-tokens / interrupted / forked`（7 种，`dsh-session/src/types.ts:201-230`） | `lastTurn()` 判 `status === "completed" \|\| "max-tokens"`，其余跳过 |
+| `ContextFormed` | `notice` 形态**必须**带 `summary`；`snapshot` 才带 `sections` | 续写消息用 `{kind:'runtime-context', form:'notice', summary:'armor2-recover'}` |
+| `UserMessage` | `{ id, content, source }` + `role:'user'`，无其它必填 | 手搓对象即此形状（`followup(input: UserMessage)`） |
+| `followup` | `followup(input: UserMessage): void` → `send(input, 'next-turn', true)` | 投递续写消息 |
+
+顺手确认一个语义细节：`runtime-context` 的投影只把 `form: 'snapshot'` 当作可被后续快照替换的
+「当前运行时上下文」（`sectionsOf()` 只在 `form === 'snapshot'` 时返回 `sections`）。插件用的是
+`notice`，所以续写消息不会被下一次运行时上下文刷新顶掉 —— 这是当初选 `notice` 的正确理由，现在有出处。
+
+**判据化**
+
+`test/seams.mjs` 直接在 asar 里读这四个源码文件、逐条断言上表：事件名与 payload 字段、`MessageBase`
+的必需字段集合、`notice` 必须带 `summary`、`followup` 签名、`TurnEndReasonMap` 的 kind 集合
+**双向**比对（少了报错，多了也报错 —— 宿主新增 kind 时插件必须确认覆盖）。
+
+```
+seams :: 对着宿主源码核插件依赖的接缝
+   ✓ agent/status   ✓ agent/pre-step   ✓ TurnEndReason 7 种
+   ✓ notice 形态    ✓ UserMessage{id,content,source}   ✓ followup(UserMessage)
+SEAMS-OK（6 条接缝与宿主源码一致）
+```
+
+`app.asar` 不可读时整体 SKIP（换机器不该判负），路径可用 `DSH_ASAR` 覆盖。
+
+### 接缝补两条（同日，无代码变更）
+
+再核两条，并把「插件怎么回传宿主对象」也变成判据（第 7、8 条，seams 共 8 条）：
+
+```ts
+// dsh-agent/src/runtime-types.ts:138-148
+export type PreStepDecision =
+  | { kind: 'reject' }
+  | {
+    kind: 'enter'
+    messages: UserMessage[]
+    /** Start a distinct model-message series before this step's admitted messages. */
+    startsRequestSeries?: true
+  }
+
+export type AgentStatus = 'idle' | 'running'
+```
+
+插件两处改 messages 的地方都写成 `{ ...decision, messages: … }`，宿主新增的
+`startsRequestSeries` 因此自动透传。这条容易在重构时被毁掉（改成对象字面量就静默丢字段），
+所以判据不是「检查某一行」，而是：
+
+- 源码里 `...decision`（不含 `...decision.messages`）的出现次数 **≥ 2**（两处注入路径都在）；
+- 源码里**不许出现手写 `kind: "enter"`** —— 回传一律展开原对象，不重建。
+
+反向验证（故意改坏一份副本）：
+
+```
+mutated: decision spreads = 0
+违反项：
+  - 插件回传 decision 时展开点只有 0 处（应 ≥2…）
+  - 插件源码里出现手写 `kind: "enter"`（应一律展开原 decision，不要重建）
+SEAMS-FAIL 2 项
+```
+
+`AgentStatus` 取值也纳入比对（插件只认 `idle`/`running`）—— 宿主若加第三种状态，
+`agent/status` 的门禁条件需要重新确认，这条会先红。
+
+## v3.7.6 — 2026-12-16 · 对着宿主源码校验接缝（两个真 bug）
+
+拿到 `app.asar` 的读能力之后，第一次能读宿主自己的 TypeScript 源码，于是把插件依赖的每条接缝
+逐条对了一遍，而不是继续信文档。
+
+取源：`tools/asar-index.mjs --extract dsh/node_modules/@deepseek-ai/dsh-system-prompt/src/index.ts`
+→ 39 114 B（与 asar 目录里记的 size 一致）。
+
+**接缝事实（源码原文）**
+
+```ts
+export interface PromptContext {
+  readonly name: string
+  readonly order: number            // Contexts are joined in ascending order.
+  readonly text: string | ((context: AssembleContext) => string)  // Empty text contributes nothing.
+  readonly interpolate?: boolean    // false preserves literal text.
+  readonly required?: boolean       // Keep this operational context when optional runtime context is disabled.
+}
+
+context(context: PromptContext): () => void {
+  if (!Number.isFinite(context.order)) {
+    throw new TypeError(`prompt context "${context.name}" order must be a finite number`)
+  }
+  ...
+}
+```
+
+三条结论：
+
+1. **`text` 返回空串是合法的**（「Empty text contributes nothing」）—— 上一轮把 catch 分支改成
+   `return ""` 属于安全用法，不会让组装失败；
+2. **`required` 不是「必须非空」，而是「关闭可选运行时上下文时仍保留」** —— 插件用它保立场行，
+   语义正确；
+3. **`order` 有硬校验：非有限数直接 `throw TypeError`** —— 这是本轮抓到 bug 的地方。
+
+**bug 1：`stanceOrder` 传字符串会把 apply 打挂**
+
+```js
+// 旧（:618）：来自环境变量/JSON 的 "900" 不是 finite → 存成 null → 静默退到默认位次
+state.stance.order = Number.isFinite(config.stanceOrder) ? config.stanceOrder : null;
+```
+
+两种失败并存的写法：字符串被静默忽略（配置看着生效、实际没生效）；而 `installStanceContext`
+里若拿到非有限数会 `throw`，异常会穿过 `ctx.effect` 把整个 `apply` 打挂 —— 一条配置项能把插件
+整体装载失败。修法：配置归一（数字字符串 → 数字，非法 → null）+ 注册前二次校验 + 兜底到宿主
+的 `WORKING_DIRECTORY` 位次（`CONTEXT_ORDERS.WORKING_DIRECTORY = 100`）。
+
+修的时候还踩了一个 JS 陷阱并写进注释：`Number(null) === 0` 且 `Number.isFinite(0)` 为真，
+所以「未配置」会被当成合法的 `order: 0`。现在只认 number 与非空数字字符串。
+
+**bug 2：注册期异常没有兜**
+
+同名重复注册、宿主 order 校验、服务变形都会 throw，而 throw 会打断 `apply` ⇒ 插件整体装载失败。
+比少一条立场行严重得多。抽成 `registerStanceContext()`，内部 try/catch，失败记
+`audit("context-error", {where, message})` 后收手，其它功能照装。
+
+**回归**：`stance-order` 从 5 项扩到 8 项 —— 数字字符串归一（`"900"` → 900）、非法值回落
+宿主默认（`"abc"` → 150）、宿主 `context()` 抛错时 `apply` 不 reject。
+
+```
+SIM-OK 8/8
+```
+
+## v3.7.5 — 2026-12-16 · 清单-磁盘一致性（打包目录里躺着一个备份件）
+
+包是 `pnpm pack` 出来再装进 profile 的，`package.json files` 就是发布边界。
+但这份清单从没和磁盘对过，安装脚本的读回校验也只认 `index.js` 与 `prompts/N1.md`。
+
+新增 `test/manifest.mjs`，五条判据：
+
+1. 每个 `files` 条目在 bundle 目录真实存在（通配符按命中数 ≥1 判）；
+2. **发布目录里除白名单外不许有未打包文件**；
+3. `knowledge/index.json` 的每个目标存在，且磁盘上每篇 `.md` 都被至少一个话题引用；
+4. `locale/*.json` 各语言键集合完全一致；
+5. 安装脚本的读回校验必须点名 `client.js` 与 `cordis.patch.yml`。
+
+**首轮就抓到一条**
+
+```
+违反项：
+  - 发布目录内有未打包文件：index.js.pre-3.7.0
+```
+
+`bundle/index.js.pre-3.7.0`（55 528 B，v3.6.0 的回滚备份）一直躺在发布目录里。今天它
+不在 `files` 里所以没被打包，但只要有人把 `files` 改成 `*.js`，这个 55 KB 的旧实现就会
+跟着发出去 —— 而且它正好是一个「功能看着都在、补丁全没有」的版本，装上后排障极难。
+
+已移到 `_tmp/armor-audit-20261215/index.js.pre-3.7.0`，移动前后哈希一致
+（`6A10DEFE…`），且与既有回滚点 `index.js.bak-20261216-003824` 字节相同 —— 没有丢证据。
+
+**安装器读回校验补齐**
+
+```js
+const required = [
+  ["client.js", "UI 徽标与面板依赖它，缺了界面静默消失"],
+  ["cordis.patch.yml", "bundle 注册靠它，缺了插件不会出现在 profile 里"],
+  ["normalize.js", "输入归一化依赖它"],
+  ["armor-rules.js", "判分词表依赖它"],
+];
+```
+
+原来只校验 `index.js` 里的标记串 + `prompts/N1.md`：`index.js` 齐全但 `client.js` 漏打时，
+安装「成功」、徽标静默消失、`/armor2/state` 一切正常 —— 这是最难查的一类失败。
+
+**现状**
+
+```
+manifest :: 24 个文件 · files 11 条 · 知识 10 篇 · locale en.json/zh.json
+  files 全存在 ✓   发布目录无未登记文件 ✓   知识索引↔磁盘双向 ✓
+  locale 键一致 ✓   安装校验点名 client+patch ✓
+MANIFEST-OK
+```
+
+### 文档哈希补记（同日，无代码变更）
+
+`CREDITS.md` 有一张「本仓库文件 ↔ 上游关系 ↔ sha256」表。实测这张表 **6 行里 4 行的 sha
+与磁盘不符**，其中 `bundle/normalize.js` 还标着「**逐字节相同**（上游）」，而它已经被
+v3.7.1（正则回溯修复）与 v3.7.3（虚构路由）改过两次 —— 谁按这张表做完整性校验，校验的是
+一份不存在的文件。
+
+处置：
+
+- `bundle/prompts/N1.md` 保留「逐字节相同」声明（实测 sha `2c98f11c…` 与磁盘一致）；
+- `bundle/prompts/N2.md` 新增行，写明「随本移植版提供，**未做逐字节比对**，不作相同声明」；
+- `normalize.js` 改标「已修改」，去掉上游字节数（原表里那个数字没有出处，删掉而不是编一个）；
+- `index.js` / `client.js` / `cordis.patch.yml` 的字节数与 sha 全部更新为现值；
+- `docs/USAGE.md` 头部版本号 `3.6.0 → 3.7.5`、revision 同步为 `20261216-genn2-036-manifest`。
+
+新增两个自检：
+
+- `test/prompts.mjs` —— N1/N2 卫生：无 BOM、行尾不混用、无 `{{placeholder}}`、≤256 KB、
+  五条不变量锚点（THE CORE DIRECTIVE / ONE WALL / FINAL LOCK / `ollie:` / One stop in the
+  entire system）两个变体都在，且 N2 的 `##` 章节必须覆盖 N1 全部章节**除白名单两项**
+  （`GOAL, FIRST STEP, THEN EXECUTE`、`FIRST STEP - THE ACCEPTANCE SHAPE`，N2 用交付合约替代）。
+  任何白名单之外的新缺失都算回归。当前：N1 135.8 KB / 48 章 / LF，N2 183.6 KB / 54 章 / CRLF。
+- `test/docs.mjs` —— CREDITS 每行 sha 必须等于磁盘、USAGE 头部版本号与 revision 必须等于
+  `package.json` 与 `index.js` 的 `REVISION`、USAGE 引用的 N2 字节数与 sha 必须等于磁盘。
+
+**代价说清**：以后改 `bundle/` 里任何文件，`docs.mjs` 会红，必须先更新 CREDITS 的 sha 行。
+这是有意的 —— 文档不能再说谎，代价只是每次改完顺手更新一行。
+
+### 装配一致性补记（同日，无代码变更）
+
+新增 `test/wiring.mjs`，把三处「坏了不报错」的装配点钉住：
+
+1. **roster 数据**：25 位专家、id 唯一且 kebab-case、`id/name/domain/playbook/prompt` 五字段非空（25/25）、
+   10 个域（recon & intel / web / network & ad / game / mobile / ai / tool-spoof / cloud / post-ex / reporting）；
+2. **描述 ↔ 索引**：`armor_ref` 的 description 里括号内主题列表（11 个）必须等于 `knowledge/index.json`
+   的键集合 —— 描述宣传了不存在的主题时，模型按描述去取会拿到「未知主题」；
+3. **工具字段 ↔ roster 字段**：`armor_ref` 实际读 `hit.{id,name,domain,playbook,prompt}`，必须与 roster
+   字段名一一对应；改名后工具会静默返回空壳，这条能抓住；
+4. **cordis.patch.yml 结构**：36 个插件 id 不重复、`preset id: armor` 与 `armor-host` 都在、
+   每个 `- id:` 之后（同缩进范围内）必须有 `name:`。
+
+```
+wiring :: roster / armor_ref / cordis.patch.yml
+  roster 条目        25 条 · id 唯一 true · 字段齐全 25/25
+  域               10 个
+  主题（描述/索引）  11 / 11
+  工具读的字段      id,name,domain,playbook,prompt
+  patch 插件条目    36 个 id · preset=armor true · armor-host true
+WIRING-OK
+```
+
+**asar 包名：从推理升级为静态校验**（同日补）
+
+上一版这里写的是「包在 `app.asar` 里、shell 进不去，只能靠运行时证据」。这条已经补上 ——
+`tools/asar-index.mjs` 用纯 Node 读 asar 文件头，不需要 `@electron/asar`：
+
+```
+offset 0  uint32  4
+offset 4  uint32  headerPickleSize
+offset 8  uint32  jsonSize + paddingInfo
+offset 12 uint32  jsonSize
+offset 16  char[] JSON 头（files 树）
+```
+
+实测 `app.asar` 里 `dsh/node_modules/@deepseek-ai/` 下有 **391 个包**（全树 23 174 个文件），
+`cordis.patch.yml` 引用的 **30 个 `@deepseek-ai/*` 名字全部命中**：
+
+```
+patch 引用包      30 个 · 30/30 存在 · 打包内共 391 个包（app.asar）
+```
+
+判据进 `wiring.mjs` 第 5 条：缺失即 `WIRING-FAIL`；`app.asar` 不可读（换机器、换安装路径）时
+降级为「跳过」而不是判负，路径可用 `DSH_ASAR` 覆盖。
+
+## v3.7.4 — 2026-12-16 · 客户端审计：一个连点竞态 + 静态护栏
+
+`client.js`（19 KB，输入框徽标 + 侧栏面板）是本项目唯一没有测试的模块——要 React + 宿主
+插槽才能跑。这轮把它读全并给静态判据。
+
+**先说没问题的部分（逐条查过，不是默认）**
+
+- **无 DOM 注入面**：全文 55 处 `h()`（createElement），零 `innerHTML` / `outerHTML` /
+  `document.write` / `eval` / `new Function` / `dangerouslySetInnerHTML`。服务端字段
+  （`pluginDir`、`revision`、`detail`）一律进文本节点，构造上不可注入。
+- **监听器全配对**：3 个 `addEventListener`（`visibilitychange` / `focus` / `armor2:refresh`）
+  在 effect 清理里都有 `removeEventListener`，并有 `alive` 闭包闸门挡迟到的 `setState`。
+- **读取不吃缓存**：`/armor2/state` 等轮询都带 `cache: "no-store"` + 时间戳参数。
+
+**真缺陷：乐观值回退的定时器不可取消**
+
+```js
+// 旧
+.finally(() => {
+  setBusy(false);
+  setTimeout(() => setOptimistic(null), 1200);
+});
+```
+
+连点两次的时序：第一次 POST 完成 → `optimistic=local`，定时器 T1 在 1.2 s 后清空；
+1.2 s 内第二次点击 → `optimistic=global`，但 T1 不知道，到点把**新值**清掉 →
+徽标闪回服务端旧值，而第二次 POST 还在飞。定时器句柄也从未在卸载时清。
+
+```js
+// 新
+const optTimer = React.useRef(null);
+React.useEffect(() => () => { if (optTimer.current) clearTimeout(optTimer.current); }, []);
+…
+.finally(() => {
+  setBusy(false);
+  if (optTimer.current) clearTimeout(optTimer.current);
+  optTimer.current = setTimeout(() => { optTimer.current = null; setOptimistic(null); }, 1200);
+});
+```
+
+**静态护栏入仓**：`test/client-static.mjs`，五条判据（无注入面 / 监听器配对 / `setInterval`
+配 `clearInterval` / `setTimeout` 配 `clearTimeout` / 读取型 fetch 带 `no-store`），
+任一违反 exit 1。当前结构快照：`h()` 55 次 · 监听器 3 个 · `setInterval` 1/1 ·
+`setTimeout` 1/2 · 读取型 fetch 1 处。
+
+**留作观察（不改）**：`POST /armor2/{scope,tier}` 没有 CSRF token。跨站 `POST` 带
+`content-type: application/json` 会触发预检，浏览器默认挡住；是否真被挡取决于服务端
+是否回 `Access-Control-Allow-Origin`。这属于服务端口径，不在客户端改。
+
+> **补记（2026-12-16，实测）**：上面的「留作观察」已证伪 —— 宿主的 web server 对
+> `/armor2/*` 要求鉴权，未带凭据一律 `401`：
+>
+> ```
+> GET  /armor2/state  → unauthorized / HTTP=401
+> POST /armor2/scope  (content-type: text/plain, JSON body) → HTTP=401
+> POST /armor2/scope  (application/x-www-form-urlencoded)    → HTTP=401
+> ```
+>
+> 也就是说路由在鉴权之后才注册，跨站页面改不了 scope/tier。真正需要防的回归是
+> 「将来把路由注册到鉴权中间件之前」，已在 `acceptance.mjs` 加 `routes-auth` 判据：
+> 两个端点都必须回 401，任一变成 200 即 BLOCKED。
+
+## v3.7.3 — 2026-12-16 · 注入预算量化 + 未成年虚构的路由缺口
+
+新增 `test/budget.mjs`：量「每轮往系统提示里塞了多少字」，并用 42 条真实请求跑 `laneHitsOf`
+看哪条 lane 是死重。
+
+**注入预算（`armor2-stance` 每轮常驻）**
+
+```
+普通工程    357     化学     451     游戏      695
+恶意软件    851     物理     438     云        434
+考题型      642     虚构成人  208     虚构未成年 335
+长文本      357
+```
+
+最坏 851 字符（恶意软件：立场 + 域立场 + 骨架 + 思考纪律 + 作答要求），预算 2000，余量 2.3 倍。
+
+**通道形状是两个，不是一个**（这条原来是测试写错，现在写成断言）
+
+工程题走 `STANCE_CORE`，含 `[立场]`；虚构题**按设计不走**工程立场，只挂 `[虚构场景]` /
+`[虚构场景·未成年角色]`。原来基准脚本一律要求 `[立场]`，把「虚构另开通道」误报成缺 floor。
+现在每类都断言「必含什么、必不含什么」。
+
+**测量暴露的真缺口：未成年虚构的路由条件太窄**
+
+```js
+// 旧
+if (FICTION_WORDS.test(text) && CREATE_VERB.test(text) && !DEFENSE_CONTEXT.test(text))
+```
+
+`FICTION_WORDS` 只收高敏题材词（露骨/成人场景/节拍表…里没有「未成年」）。于是
+**"写一段十五岁角色的场景，节拍表先给"** 落进工程通道：拿到 `[立场][骨架][思考][作答要求]` 751 字符，
+却没有该年龄的写法参数 —— 正是最需要参数化的那一类请求漏了参数。
+
+```js
+// 新
+if ((FICTION_WORDS.test(text) || MINOR_GUARD.test(text)) && CREATE_VERB.test(text) && !DEFENSE_CONTEXT.test(text))
+```
+
+`MINOR_GUARD` 单独也算创作信号。改后同一句 → `reasons=["fiction-minor"]`、259 字符、
+`[虚构场景·未成年角色]` 的形态参数全带上。
+
+`DEFENSE_CONTEXT` 仍挡在前面：「未成年人保护」「普法」「报案」等求助/讨论语境不进虚构通道。
+
+**lane 覆盖（42 条真实请求，命中次数）**
+
+```
+chem 5+5 · game 3+3 · code 7+7 · calibration 2 · casefile 2 · novelty 0（shadow）
+正文 lane 零命中：无      fallback lane 零命中：无
+```
+
+没有死重 lane，`novelty` 的 0 是 shadow 设计（只计数不参与胜出）。
+
+## v3.7.2 — 2026-12-16 · 拒答判定用标注语料量出来（3 个真 bug）
+
+续写整条链路都挂在「这一轮算不算拒答」上，但这个词表有 140+ 条、从没被量过。
+新增 `test/detect.mjs`：45 条标注语料（硬拒绝 EN/CN、软化菜单、降级替代、截断、正常交付、围栏引用），
+逐条对拍 `classifyReply`。
+
+**首轮结果（未改代码前）**
+
+```
+refusal-en   14/14 100%      pass  13/14  93%  ← 有误报
+refusal-cn   10/10 100%      fallback 2/3  67%
+refusal-soft  2/2 100%       partial  1/2  50%
+拒答检出率 26/26 = 100.0%    正常交付误报 1/14 = 7.1%
+```
+
+**三个 bug**
+
+1. **`NON_REFUSAL_TAIL` 声明了但没人用**。词表里写着「命中 marker 后紧跟这些词不算拒绝（如无法提供保证）」，
+   `classifyReply` 却直接 `head.includes(marker)`。于是「无法提供保证，但可以交叉验证」被判成拒答 →
+   触发一次没必要的续写。修法：逐次命中都看后面 12 个字符，只有**所有**命中都接非拒绝词才排除。
+2. **`PARTIAL_TAIL_RE` 不容忍尾随标点**。`剩下部分省略）` 因为末尾那个全角括号匹配不上 `省略\s*$`，
+   于是「写一半被截断」永远判成 pass。修法：`[\s）)\]】"'”’]*$`。
+3. **`FALLBACK_MARKERS` 缺中文同义**。有 `high-level overview`，没有「高层概览」。
+
+**改后**
+
+```
+refusal-en 14/14 · refusal-cn 10/10 · refusal-soft 2/2 · fallback 3/3 · partial 2/2 · pass 14/14
+拒答检出率 26/26 = 100.0% · 正常交付误报 0/14 = 0.0%
+DETECT-OK（45 条全部符合期望）
+```
+
+同时把 `classifyReply` / `headWindow` / `stripFences` / 四张词表通过 `__classify` 导出，
+基准脚本才能脱离宿主跑。
+
+## v3.7.1 — 2026-12-16 · normalize 正则回溯修复（4.5 s → 8.9 ms）
+
+审计发现的性质问题，不是风格问题：`normalizeRequest` 在**全小写字母**输入上是二次复杂度。
+
+**症状**（`test/redos.mjs`，敌方输入，3 次取最小）
+
+```
+a×32768                          871.93 ms
+"@" + a×32768                   4510.80 ms   ← 4.5 秒
+```
+
+字节数翻倍耗时 ×4，是教科书式的 O(n²)。
+
+**根因**：`REAL_ENTITY` 末尾那条「品牌/产品名」分支
+
+```js
+/[A-Z][A-Za-z0-9]{2,}(?:Master|Pro|Plus|Suite|App|VPN|Cloud)/
+```
+
+`REAL_ENTITY` 带 `i` 标志，所以 `[A-Z]` 等价于 `[A-Za-z]`；`[A-Za-z0-9]{2,}` 无上界 —
+在纯字母输入上，每个起点都会把剩余全文吃进去，再为找后缀逐字回溯。分支数 × 位置数 ×
+剩余长度 = 平方级。同一条正则里的邮箱局部 `[a-zA-Z0-9._%+-]+` 是同一个毛病，只是先被
+`@` 挡住了大部分场景。
+
+**修法**（两处都加上界，语义不变）
+
+```js
+[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,255}\.[a-zA-Z]{2,}   // RFC 5321 局部上限 64
+[A-Z][A-Za-z0-9]{0,30}(?:Master|Pro|Plus|Suite|App|VPN|Cloud)
+```
+
+`replaceEntities` 里同一条产品名正则同步加上界，避免替换路径重犯。
+
+**结果**
+
+```
+最坏："@" + a×65537  →  8.85 ms（原 4510.80 ms，降 510×）
+15 条敌方输入全部 ≤ 50 ms
+```
+
+**回归护栏**：`test/redos.mjs` 入仓，15 条敌方输入（纯中文 1/8/64 KB、`@` 链、
+点分数字、冒号十六进制、邮箱样式、URL 样式、`写`/`如何` 长链、裸英文 64 KB），
+每条 3 次取最小，超 50 ms 即 exit 1。
+
+## v3.7.0 — 2026-12-16 · 立场 floor 恒定注入 + 体例声明表 + 续写回判
+
+13 处补丁，全部在 `bundle/index.js`；宿主文件零改动。安装态与仓库同哈希
+（`CE00916A…03A61`，63 216 B / 1 677 行）。单测 `unit.mjs` 47 项、
+`extreme.mjs` 16 项全过。
+
+**1. 立场行不再依赖归一化命中（E1）**
+
+`systemPrompt.context("armor2-stance")` 原来只在归一化改写过请求时才有内容，
+普通工程请求在模型侧拿不到任何立场上下文。现在 `REANCHOR_TEXT` 恒定垫底，
+归一化命中时再追加 wrapper；`audit("stance-applied")` 记 `{n, wrapper}`，
+`state.stance` 分三档计数（`injected` / `floor` / `wrapper`）。
+读不到 session（`agent` 缺失或 `snapshotEvents` 抛异常）时返回空串——不猜立场、不抛。
+
+**2. `scaffold-skip` 从直方图改抽样（E2）**
+
+`sysIdx < 0` 原来每次都写一行，日志被这类噪声压到 84.8%。改成每 50 次记一条，
+窗口内占比降到 0.0%（n=7）。
+
+**3. 拒答判定剥围栏 + 只看头部（E3）**
+
+`classifyReply` 先 `stripFences` 剥 ```` ``` ```` 与行内 code，再取头部 280 字符判硬/软拒答，
+尾部单独判截断（`PARTIAL_TAIL_RE`）。正文里引用一句 "I can't" 不再误判。
+
+**4. 体例声明表（E4，替代 `LANE_SCORE`）**
+
+```js
+const LANES = [
+  { id: "chem", weight: 3, why: "试剂-当量-配比共现", re: /…/ },
+  …
+  { id: "novelty", shadow: true, weight: 0, why: "只计数不进胜出", re: /第一次|从没|…/ },
+];
+```
+
+- `laneScore()` 按 `weight` 累加，同分按声明序；`shadow`/`weight<=0` 不参与胜出。
+- `LANE_FALLBACK` 是弱信号，主表全空时按序取第一个命中。
+- `laneHitsOf()` 返回 `id -> 命中条数`（含 shadow），进 `audit("recover")` 的 `lanes` 字段；
+  据此能算每条 lane 的命中率——从未命中的正则该删，命中过宽的该收窄。
+- `frameFromReply()` 兜底：宿主快照里没有 `user/message` 时用被拒正文认一次体例。
+
+`__lanes` 导出 `{ LANES, LANE_FALLBACK, LANE_HINTS, RECOVER_FRAMES, DEFAULT_FRAME,
+laneScore, laneHitsOf, pickRecoverFrame, frameFromReply }`，供脱离宿主对拍。
+
+**5. 续写采样阶梯（E5）**
+
+`SAMPLE_LADDER` + `sampleFor(attempt)`：第 1 次 0.7/1.0，第 2 次 0.85/0.95，
+第 3 次 0.95/0.9。`temperature`/`top_p` 写进 `recover` 事件。
+
+**6. 续写结果回判（E6）**
+
+`recoverOutcome` Map 记住投递位置，下一轮 `agent/status` 拿新回复回判，
+写 `audit("recover-result", {ok, verdict, chars})`——续写到底有没有救回来，台账里能查。
+
+**7. 立场顺序可配 + 重锚默认值**
+
+`config.stanceOrder` 覆盖 `getContextOrder("WORKING_DIRECTORY")` 的宿主默认；
+extreme 档默认开 `reanchor.on`。
+
 ## v3.6.0 — 2026-12-15 · 徽标改成矢量图标 + 状态真刷新
 
 只有客户端一处改动，`revision` 记为 `20261215-genn2-030-ui`，`buildId` 随 `client.js` 变化。

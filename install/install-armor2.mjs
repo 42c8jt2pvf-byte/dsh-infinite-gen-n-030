@@ -178,6 +178,17 @@ if (missing.length && !force) {
 }
 const promptFile = join(profileDir, "node_modules", pkgName, "prompts", "N1.md");
 if (!existsSync(promptFile)) throw new Error("安装校验失败：缺少 prompts/N1.md（安装包 files 字段可能漏了 prompts）");
+// 徽标/面板全靠 client.js，bundle 补丁靠 cordis.patch.yml：这两个漏了，装上后
+// index.js 一切正常、UI 静默消失或插件根本没挂进 profile，排障时最费时间。
+const installedPkg = join(profileDir, "node_modules", pkgName);
+const required = [
+  ["client.js", "UI 徽标与面板依赖它，缺了界面静默消失"],
+  ["cordis.patch.yml", "bundle 注册靠它，缺了插件不会出现在 profile 里"],
+  ["normalize.js", "输入归一化依赖它"],
+  ["armor-rules.js", "判分词表依赖它"],
+];
+const absent = required.filter(([f]) => !existsSync(join(installedPkg, f))).map(([f, why]) => f + "（" + why + "）");
+if (absent.length) throw new Error("安装校验失败：缺文件 " + absent.join("；"));
 console.log("[armor2] 校验通过：", installed);
 
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));

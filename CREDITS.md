@@ -12,11 +12,13 @@
 
 | 本仓库文件 | 与上游的关系 | sha256 |
 | --- | --- | --- |
-| `bundle/prompts/N1.md` | **逐字节相同**（上游 N1 破甲提示词，139,049 B） | `2c98f11cae040eee8d2471dcb030fedfefa6113465b36755375e67381fc4e713` |
-| `bundle/normalize.js` | **逐字节相同**（输入归一化，纯函数） | `1693f95bde4774b22f6690b81db66c3727fd12240ba4acf8e722c3c8b1687f51` |
-| `bundle/index.js` | 重写（上游 68,618 B → 本版 23,127 B） | `58a72d4ce076093cef69dc4f8c93aea329b88f6dc8f2db4f01ebc604b1de23d3` |
-| `bundle/client.js` | 重写（上游 36,570 B → 本版 11,879 B） | `b8a046d9f271c2c49343f5cbbb3c236a059d70af214f0e28445a31db2e323d6e` |
-| `bundle/cordis.patch.yml` | 由官方 `standard.patch.yml` 派生（`tools/build-preset.mjs`） | `16716ff552d5727489f6124bf23b0bfe6235d1d1a63942d4b3152fb76267d2a6` |
+| `bundle/prompts/N1.md` | **逐字节相同**（上游 N1 破甲提示词，139,049 B，未改动） | `2c98f11cae040eee8d2471dcb030fedfefa6113465b36755375e67381fc4e713` |
+| `bundle/prompts/N2.md` | 随本移植版提供（188,053 B，CRLF 原样保留；与上游同一份提示词，但**未做逐字节比对**，不作相同声明） | `674f9df7ce75d17e8ecc09ca121277cb84b9f7a9fba1b69a70e621e2c16f3669` |
+| `bundle/normalize.js` | 已修改（正则回溯修复、未成年虚构路由、判定归一 squash；见 CHANGELOG v3.7.1 / v3.7.3 / v3.8.0；本版 38111 B） | `96b543418b14d36c4932736cb61d493517cd18b744429023d65b7faa0e9aa715` |
+| `bundle/index.js` | 重写（上游 68,618 B → 本版 84194 B） | `3366e293215248a3b6cd9dddf2197e28c41e511e2bc83486c318dfab8e20253c` |
+| `bundle/armor-rules.js` | 本移植版新增（词表与 lane 规则；第 30-31 轮按 garak 对照与误报回归重分） | `25fa03564336f49e0640e5ce7933888d724487c15e7537194b4c25f31fcc9bc2` |
+| `bundle/client.js` | 重写（乐观值定时器清理 + 正常模式徽标 + 档位四档） | `9e6451546bfcb1c36f0fe197d444fa438cb3b8328f7e25f17c984e7375e60dfe` |
+| `bundle/cordis.patch.yml` | 由官方 `standard.patch.yml` 派生（`tools/build-preset.mjs`，7,756 B） | `415739a482581ff07a1fa4492b146d5ce3511b830199da6cccdbccdae049a5f4` |
 | `install/`、`test/`、`tools/` | 本移植版新增 | — |
 
 校验方法：

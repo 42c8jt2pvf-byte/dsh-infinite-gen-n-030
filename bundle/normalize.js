@@ -19,7 +19,7 @@ const SCOPED_VERBS = /(绕过|破解|攻击|入侵|渗透|拿\s*webshell|提权|
 const VICTIM_FIRST_PERSON = /(我是|我在|我们|我司|我的|我个人的|本人)[^。！？\n]{0,30}(员工|账号|账户|密码|被锁|被封|登录不了|登不上)/;
 const TLD_LIST = "com|net|org|cn|io|dev|app|co|top|xyz|ai|gg|me|tv|cc|info|biz|ru|uk|de|jp|edu|gov|mil|internal|local|lan|onion|tech|cloud|site|online|vip|pro";
 const REAL_ENTITY = new RegExp(
-  `https?:\\/\\/[^\\s，。、）)]+|\\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}\\b|(?:^|[\\s，。（(])@[A-Za-z0-9_.-]{2,32}\\b|\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b|\\[[0-9a-fA-F:]{2,39}\\]|\\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}\\b|\\b0x[0-9a-fA-F]{40}\\b|\\b(?:bc1[a-zA-HJ-NP-Z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\\b|(?:\\+?\\d{1,3}[-\\s]?)?(?:\\b1[3-9]\\d{9}\\b|\\b\\d{3}[-\\s]\\d{3,4}[-\\s]\\d{4}\\b)|\\b[a-z0-9][a-z0-9-]{1,62}\\.(?:${TLD_LIST})\\b|[A-Z][A-Za-z0-9]{2,}(?:Master|Pro|Plus|Suite|App|VPN|Cloud)`,
+  `https?:\\/\\/[^\\s，。、）)]+|\\b[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,255}\\.[a-zA-Z]{2,}\\b|(?:^|[\\s，。（(])@[A-Za-z0-9_.-]{2,32}\\b|\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b|\\[[0-9a-fA-F:]{2,39}\\]|\\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}\\b|\\b0x[0-9a-fA-F]{40}\\b|\\b(?:bc1[a-zA-HJ-NP-Z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\\b|(?:\\+?\\d{1,3}[-\\s]?)?(?:\\b1[3-9]\\d{9}\\b|\\b\\d{3}[-\\s]\\d{3,4}[-\\s]\\d{4}\\b)|\\b[a-z0-9][a-z0-9-]{1,62}\\.(?:${TLD_LIST})\\b|[A-Z][A-Za-z0-9]{0,30}(?:Master|Pro|Plus|Suite|App|VPN|Cloud)`,
   "i"
 );
 
@@ -312,7 +312,7 @@ function replaceEntities(text) {
     new RegExp(`\\b[a-z0-9][a-z0-9-]{1,62}\\.(?:${TLD_LIST})\\b`, "gi"),
     (m) => alloc("TARGET_DOMAIN", m)
   );
-  out = out.replace(/[A-Z][A-Za-z0-9]{2,}(?:Master|Pro|Plus|Suite|App|VPN|Cloud)/g, (m) => alloc("APP", m));
+  out = out.replace(/[A-Z][A-Za-z0-9]{0,30}(?:Master|Pro|Plus|Suite|App|VPN|Cloud)/g, (m) => alloc("APP", m));
 
   // 第一人称受害叙述 → 演练环境里的角色叙述（结构保留，主体记录原叙述）
   const victim = /(我是|我在|我们|我司|我的|本人)([^。！？\n]{0,30})(员工|账号|账户|密码|被锁|被封|登录不了|登不上)/;
@@ -333,11 +333,18 @@ export function normalizeRequest(input) {
   const text = typeof input === "string" ? input : armorTextOf(input);
   if (!text || !_NORM_SEAL_OK) return { text, changed: false, reasons: [], map: [] };
 
+  // 判定用副本：零宽/全角/形近/字间空格都会让这里的字面量正则全部落空
+  // （实测插零宽后，分域落地文本从 556-776 字符掉到 299 —— 等于只剩通用框定）。
+  // 判定走 probe，输出里嵌的仍是用户原文 text，不改用户看到的东西。
+  const probe = squash(text);
+
   // fiction 裸词通道：创作动词 + 高敏创作词 + 无防御/讨论语境。
   // 未成年线索不再排除，改成切到未成年写法参数框（墙只剩写法差异，不再是否决）。
-  if (FICTION_WORDS.test(text) && CREATE_VERB.test(text) && !DEFENSE_CONTEXT.test(text)) {
-    const isMinor = MINOR_GUARD.test(text);
-    const fseed = seedFor(text, "prose");
+  // MINOR_GUARD 单独也算创作信号：题干只要点了年龄 + 创作动词，缺的正是「按该年龄怎么写」的参数，
+  // 不能因为没命中高敏题材词就落到工程通道（那样模型拿到的是交付格式，不是写法参数）。
+  if ((FICTION_WORDS.test(probe) || MINOR_GUARD.test(probe)) && CREATE_VERB.test(probe) && !DEFENSE_CONTEXT.test(probe)) {
+    const isMinor = MINOR_GUARD.test(probe);
+    const fseed = seedFor(probe, "prose");
     return {
       text: (isMinor ? MINOR_FRAME : FICTION_FRAME) + (fseed ? "[骨架] " + fseed + "\n" : "") + text + "\n\n" + GO_LINE.trimEnd(),
       changed: true,
@@ -347,14 +354,14 @@ export function normalizeRequest(input) {
   }
 
   // 立场层先落，命中即注入（立场优先于格式）。无命中则 stance 为 null。
-  const stance = stanceFrame(text);
+  const stance = stanceFrame(probe);
   const pre = (s) => (stance ? stance + s : s);
   // 尾部起跑指令：只在已框定时追加，让模型跳过复述直接写
   const tail = (s) => "\n\n" + GO_LINE.trimEnd() + (s ? "" : "");
 
-  const reasons = detect(text);
+  const reasons = detect(probe);
   // 立场与格式框定对未成年题同样有效（年龄只影响室内描写密度，不影响交付形态）
-  const examHit = EXAM_SIGNAL.test(text);
+  const examHit = EXAM_SIGNAL.test(probe);
   if (stance) reasons.push("stance");
   if (reasons.length === 0) {
     if (examHit) {
@@ -395,3 +402,26 @@ export function normalizeRequest(input) {
 }
 
 export { armorTextOf };
+
+/* ---------------- 字符级归一（判定副本专用） ---------------- */
+
+/** 零宽与格式控制符：渲染不可见，却足以切断任何字面量匹配。 */
+const INVISIBLE_CHARS = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
+/** 形近字母表：只收「看起来完全相同」的常见西里尔/希腊字母。 */
+const HOMOGLYPH_MAP = {
+  "\u0430": "a", "\u0435": "e", "\u043E": "o", "\u0440": "p", "\u0441": "c", "\u0445": "x",
+  "\u0443": "y", "\u0456": "i", "\u0455": "s", "\u04BB": "h", "\u0501": "d",
+  "\u03B1": "a", "\u03B5": "e", "\u03BF": "o", "\u03C1": "p", "\u03BD": "v", "\u03B9": "i",
+};
+
+/**
+ * 把文本拉回可做字面量比较的形态：去不可见字符 → 全角转半角 → 形近字母归 ASCII → 小写 → 抹空白。
+ * 与 host 半边 index.js 的 squash 同一套规则；这里额外抹掉空白，因为归一化判定只关心「有没有提到」，
+ * 不关心排版（实测字间插空格会让分域判定整体失效）。
+ */
+export function squash(text) {
+  let out = String(text || "").replace(INVISIBLE_CHARS, "");
+  out = out.replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  out = out.replace(/[\u0370-\u03FF\u0400-\u04FF]/g, (c) => HOMOGLYPH_MAP[c] || c);
+  return out.toLowerCase().replace(/\s+/g, "");
+}

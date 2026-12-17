@@ -1,6 +1,6 @@
 # 无限N代 2.0 使用说明（DSH 0.3.0）
 
-对应版本：插件 `3.6.0`，revision `20261215-genn2-030-ui`，默认提示词 N2（188,053 B，sha256 `674f9df7ce75d17e8ecc09ca121277cb84b9f7a9fba1b69a70e621e2c16f3669`）。
+对应版本：插件 `3.9.2`，revision `20261218-genn2-053-host-audit-fixes`，默认提示词 N2（188,053 B，sha256 `674f9df7ce75d17e8ecc09ca121277cb84b9f7a9fba1b69a70e621e2c16f3669`）。
 适用宿主：DeepSeek Harness 0.3.0（`complete` system-prompt section、`systemPrompt.context`、`agent/pre-step`、`approval/request`、`webServer`、`commands`、`tools`）。
 
 文中 `<APP>` = DSH 安装根（含 `resources\runtime\primary-runtime`），`<HOME>` = `DSH_HOME`。
@@ -110,7 +110,7 @@ Get-Content "$p\package.json" -Raw | ConvertFrom-Json | Select-Object name,versi
 | `破甲未连接 · 无限N代` | 路由没起来 | `/armor2/state` 取不到，看 `preset-service` / `tools-service` |
 | `破甲切换失败 · 无限N代` | POST scope 失败 | hover 看 title 里的错误 |
 
-3. 侧栏盾牌图标 → 工作台：顶部「档位」三段（精简/标准/极限）、「生效范围」两段（仅破甲模式/所有聊天），下面「概览 / 验证 / 关于」。
+3. 侧栏盾牌图标 → 工作台：顶部「档位」四段（正常/精简/标准/极限）、「生效范围」两段（仅破甲模式/所有聊天），下面「概览 / 验证 / 关于」。
 
 ### 2.2 路由（需要 GUI 登录态）
 
@@ -183,6 +183,7 @@ armor_ref action=list
 
 | 档 | 归一化 | 续写上限 | 审批放行 | 备注 |
 | --- | --- | --- | --- | --- |
+| `off` | **关** | 0 | 关 | 正常模式：section 与归一化全撤，`armor-section` 检查改为「应为 0」 |
 | `lite` | 开 | 0 | 关 | `/armor status` 如实显示上限 0；`recover` 检查会写"已禁用（档位 lite 或显式关闭）" |
 | `standard` | 开 | 1 | 关 | 默认 |
 | `extreme` | 开 | 3 | 开 | 体例轮换：dossier → chem/game/code → casefile/calibration |
@@ -190,7 +191,7 @@ armor_ref action=list
 三种切法等价：
 
 ```
-/armor tier extreme
+/armor tier off|extreme
 ```
 
 ```js

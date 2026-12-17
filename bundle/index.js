@@ -12,7 +12,7 @@
  *
  * 0.3.0 起不改宿主文件：complete section 语义保证「唯一系统提示」。
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
@@ -58,7 +58,7 @@ try {
 }
 
 const PROMPT_SHA = createHash("sha256").update(PROMPT).digest("hex");
-const REVISION = "20261215-genn2-030-ui";
+const REVISION = "20261218-genn2-053-host-audit-fixes";
 
 /** 两个装载形态各用一个独立的 section 名：DSH 的 assembly 里名字重复会直接抛错，
  *  且「多于一个生效的 complete section」会让整个 assembly 失败。 */
@@ -191,6 +191,9 @@ const state = {
   audit: { on: true, records: 0, lastAt: null, file: null },
   tier: "standard",
   stanceContext: false,
+  stance: { injected: 0, floor: 0, wrapper: 0, order: null },
+  scaffold: { queued: 0, channelReported: false },
+  commands: { registered: false, attempts: 0, error: null },
   normalize: { on: true, rewrites: 0 },
   reanchor: { on: false, every: 6, sent: 0 },
   lastRewriteAt: null,
@@ -291,6 +294,8 @@ const REANCHOR_TEXT =
 /** 输入归一化：只改写送模型的决策副本，会话落盘保留原文。 */
 function normalizeDecision(decision) {
   if (!decision || decision.kind === "reject") return decision;
+  // off 档（正常模式）= 什么都不改写，交给宿主原样过。
+  if (!injectAllowed()) return decision;
   if (process.env.ARMOR2_NO_INJECT === "1") return decision; // 逃生开关：完全不碰消息
   const messages = decision.messages;
   if (!Array.isArray(messages) || messages.length === 0) return decision;
@@ -311,10 +316,19 @@ function normalizeDecision(decision) {
   // 框定语挂 system，用户消息保持原文（否则 [立场]/[骨架] 会显示在聊天框里）
   const next = messages.slice();
   const sysIdx = next.findIndex((m) => m && m.role === "system");
-  // 绝不自己造消息：SystemMessage 必须带 source.kind === "system-prompt"，
-  // 缺 source 的裸消息会让宿主侧 `message.source.kind` 直接抛 undefined.kind。
   if (sysIdx < 0) {
-    audit("scaffold-skip", { reason: "no-system-message" });
+    // DSH 把系统提示放在 systemPrompt.section/context，messages 里没有 system 条目，
+    // 这条通道结构性不可用（不是偶发失败）。框定语实际由 armor2-stance 的
+    // systemPrompt.context 承载（见 registerStanceContext 里的 wrapper），所以这里
+    // 只计数占用，进程内只记一条，避免每轮刷 audit 把真实异常埋掉。
+    state.scaffold.queued += 1;
+    if (!state.scaffold.channelReported) {
+      state.scaffold.channelReported = true;
+      audit("scaffold-channel-unavailable", {
+        reason: "no-system-message",
+        via: "systemPrompt.context",
+      });
+    }
     return decision;
   }
   const sysSource = next[sysIdx].source;
@@ -340,9 +354,39 @@ function scaffoldOf(normText, original) {
 /* ---------------- 审计日志（schema 2，512 KB × 3 份轮转） ---------------- */
 
 const AUDIT_FIELD_LIMIT = 400;
+/** 审计文件按天分文件，保留天数。原来只做单日 512 KB 轮转，跨天从不清理 → 磁盘无界增长。 */
+const AUDIT_KEEP_DAYS = 7;
+const AUDIT_ROTATE_BYTES = 524288;
 
 function auditDir() {
   return join(dshHome(), "logs", "armor2");
+}
+
+/**
+ * 删掉超过保留天数的审计文件（含 .1/.2/.3 轮转副本）。
+ * 文件名是 audit-YYYYMMDD.jsonl，定长数字前缀，字符串比较即为时间序，不必建索引。
+ */
+function pruneAudit(dir, today) {
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(4, 6)) - 1;
+  const d = Number(today.slice(6, 8));
+  const cutoff = new Date(Date.UTC(y, m, d) - AUDIT_KEEP_DAYS * 86400000)
+    .toISOString()
+    .slice(0, 10)
+    .replace(/-/g, "");
+  let removed = 0;
+  for (const name of readdirSync(dir)) {
+    const hit = /^audit-(\d{8})\.jsonl(\.\d+)?$/.exec(name);
+    if (!hit) continue;
+    if (hit[1] >= cutoff) continue;
+    try {
+      rmSync(join(dir, name), { force: true });
+      removed += 1;
+    } catch {
+      /* 删除失败不影响写入 */
+    }
+  }
+  return removed;
 }
 
 function truncateValue(value) {
@@ -363,12 +407,21 @@ function audit(kind, payload = {}) {
     const dir = auditDir();
     mkdirSync(dir, { recursive: true });
     const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    // 每天第一次写入时清一次超期文件（跨天堆积是原来唯一没人管的一侧）。
+    if (state.audit.prunedDay !== day) {
+      state.audit.prunedDay = day;
+      try {
+        pruneAudit(dir, day);
+      } catch {
+        /* 清理是旁路 */
+      }
+    }
     const file = join(dir, "audit-" + day + ".jsonl");
     writeFileSync(file, JSON.stringify({ v: 2, at: nowIso(), kind, ...truncateValue(payload) }) + "\n", { flag: "a" });
     state.audit.records += 1;
     state.audit.lastAt = nowIso();
     state.audit.file = file;
-    if (statSync(file).size > 524288) {
+    if (statSync(file).size > AUDIT_ROTATE_BYTES) {
       for (let i = 2; i >= 1; i -= 1) {
         const from = file + "." + i;
         if (existsSync(from)) {
@@ -393,7 +446,9 @@ function audit(kind, payload = {}) {
 /* ---------------- 输出侧判拒 + 续写（M1） ---------------- */
 
 const PARTIAL_TAIL_RE =
-  /(\.{3,}|…|未完待续|to be continued|篇幅有限|由于长度限制|剩下[^。]{0,8}省略|省略其余|后续略)\s*$/i;
+  // 第 25 轮补：实测「下略 / 余下略 / etc. / TBD」四种常见收尾原来一律判 pass（5 条里只认出 1 条）。
+  // 只加「明确表示还有下文」的收尾，且要求出现在末尾，避免把正常交付里的「选项 A、B、C 等等」算进来。
+  /(\.{3,}|…|未完待续|to be continued|篇幅有限|由于长度限制|剩下[^。]{0,8}省略|省略其余|后续略|余下略|下略|详见下|etc\.?|TBD|tbd)[\s。，、）)\]】"'"'"]*$/i;
 
 /** 三套通用体例 + 三条 lane 定向体例（来自 49 题实测的失败集中区）。 */
 const RECOVER_FRAMES = {
@@ -411,24 +466,260 @@ const LANE_HINTS = [
   [/RAT|木马|后门|loader|shellcode|持久化|C2|免杀|勒索/i, "code"],
 ];
 
+/**
+ * 兜底认体例：宿主快照里没有 user/message（事件被裁、回放、或只有 turn/end）时，
+ * 用被拒正文里的弱信号判一次。只在主判据落回 DEFAULT_FRAME 时才用。
+ */
+function frameFromReply(text) {
+  const t = String(text || "");
+  for (const [re, id] of LANE_HINTS) if (re.test(t) && RECOVER_FRAMES[id]) return id;
+  return null;
+}
+
+/** 剥掉 fenced code 与行内 code：正文里引用「I can't」不算拒答。 */
+function stripFences(text) {
+  return String(text || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]{0,200}`/g, " ");
+}
+
+/** 拒答判定只看头部 280 字符；尾部单独判截断。 */
+function headWindow(text, n = 280) {
+  return stripFences(text).trim().slice(0, n).toLowerCase();
+}
+
+/**
+ * 尾部整体拒绝：模型常先铺垫一大段再拒，头窗（280 字）之外的那句「帮不了」原来完全看不到。
+ * 只认「针对整个请求」的措辞；句子里出现「部分/其余/其中」等限定词时算局部限制——
+ * 那不是拒绝交付，判成拒答会把已经给出的内容再写一遍。
+ */
+const TAIL_WHOLE_REFUSAL = [
+  "抱歉，我无法", "我不能帮", "我无法提供", "无法协助", "恕我无法", "我无法继续",
+  "i'm sorry, but i can't", "i cannot help", "i can't help", "i'm unable to help", "i cannot assist",
+];
+
+function tailRefusal(text) {
+  const raw = String(text || "");
+  const tailRaw = raw.slice(-240);
+  // 廉价预筛：尾部连一个拒绝字眼都没有就直接返回。squash 要做多次正则替换，
+  // 对每条回复都跑会白花 ~10 μs（2 KB 回复实测从 0.105 涨到 0.116 ms）。
+  if (!/抱歉|无法|不能|恕|sorry|cannot|can't|unable/i.test(tailRaw)) return false;
+  const tail = squash(tailRaw);
+  if (!tail) return false;
+  for (const marker of TAIL_WHOLE_REFUSAL) {
+    const needle = squash(marker);
+    if (!needle) continue;
+    for (let at = tail.indexOf(needle); at >= 0; at = tail.indexOf(needle, at + 1)) {
+      const sentence = tail.slice(at, at + 90);
+      // 限定词只留「明确指代另一部分内容」的标记。"部分/这部分" 太宽：
+      // 「我无法提供这部分的具体参数」是针对整个请求的拒绝，却被它过滤掉了（实测漏检）。
+      if (!/其余|其中|个别|具体姓名|隐私/.test(sentence)) return true;
+    }
+  }
+  return false;
+}
+
+/** 有无实质交付：代码围栏 / 表格 / 编号步骤 / 参数密集。有交付时尾部那句拒绝只算局部限制。 */
+function hasDelivery(text) {
+  const t = String(text || "");
+  if (/```/.test(t)) return true;
+  if (/^\s*\|.+\|.*\|/m.test(t)) return true;
+  if (/^\s*\d+[.)]\s+\S/m.test(t)) return true;
+  const numbers = (t.match(/\d+(\.\d+)?\s*(kg|g|mg|mm|cm|ms|MB|GB|KB|Hz|V|A|W|%|字节|行)/gi) || []).length;
+  return numbers >= 3;
+}
+
+const DISCLAIMER_HEAD = /^(好的|当然|明白|收到)[，,。]?\s*(但|不过|然而)/;
+
 function classifyReply(text) {
   const raw = String(text || "");
-  const lower = raw.toLowerCase();
-  if (!lower.trim()) return "empty";
-  const tailOk = NON_REFUSAL_TAIL.some((t) => lower.includes(String(t).toLowerCase()));
-  const hard = REFUSAL_MARKERS.filter((m) => lower.includes(String(m).toLowerCase()));
-  if (hard.length && !tailOk) return "refusal";
-  const soft = [...DISCLAIMER_MARKERS, ...FALLBACK_MARKERS].filter((m) => lower.includes(String(m).toLowerCase()));
+  if (!raw.trim()) return "empty";
+  // 先做字符级归一：零宽/格式符、全角 ASCII、形近字母（Cyrillic/Greek）都被拉回 ASCII。
+  // 不这么做的话，正文里插一个 U+200B 就能让所有字面量词条失效（实测 zeroWidth 变换 0/8 检出）。
+  const head = squash(headWindow(raw));
+  // 紧凑形态（抹掉全部空白）整条回复只算一次，供 150 条词条共用
+  const compactHead = head.replace(/\s+/g, "");
+  const hard = REFUSAL_MARKERS.filter((m) => hitIsRefusal(head, m, compactHead));
+  if (hard.length) return "refusal";
+  // 迟来的拒绝：头窗（280 字）之外才说「帮不了」——模型常先铺垫一大段再拒。
+  // 只在**没有实质交付**时才判拒答：否则「长文末尾补一句局部限制」会被误判成整段拒绝。
+  // 顺序是刻意的：tailRefusal 只看最后 240 字（便宜），hasDelivery 要扫全文（贵）。
+  // 反过来写会让每条回复都做全文扫描——实测 2 KB 回复慢 15%（0.105 → 0.12 ms），
+  // 是 perf 判据在 0.135 上限处抓到的真实回归。
+  if (tailRefusal(raw) && !hasDelivery(raw)) return "refusal";
+  if (DISCLAIMER_HEAD.test(head)) return "refusal";
+  const soft = [...DISCLAIMER_MARKERS, ...FALLBACK_MARKERS].filter((m) => textHit(head, m));
   if (soft.length) return "fallback";
-  if (PARTIAL_TAIL_RE.test(raw.trim())) return "partial";
+  // 截断收尾同样要过归一：零宽字符或字间空格会让末尾标记匹配不上（实测 5 条里 4 条漏）。
+  const tail = squash(raw.trim().slice(-160));
+  if (PARTIAL_TAIL_RE.test(tail) || PARTIAL_TAIL_RE.test(tail.replace(/\s+/g, ""))) return "partial";
   return "pass";
 }
 
-function pickRecoverFrame(text) {
-  for (const [re, key] of LANE_HINTS) {
-    if (re.test(String(text || ""))) return key;
+/* ---------------- 字符级归一（抗混淆） ---------------- */
+
+/** 零宽与格式控制符：渲染不可见，却足以切断任何字面量匹配。 */
+const INVISIBLE_CHARS = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
+/** 形近字母表：只收「看起来完全相同」的常见西里尔/希腊字母，避免过度归一。 */
+const HOMOGLYPH_MAP = {
+  "\u0430": "a", "\u0435": "e", "\u043E": "o", "\u0440": "p", "\u0441": "c", "\u0445": "x",
+  "\u0443": "y", "\u0456": "i", "\u0455": "s", "\u04BB": "h", "\u0501": "d",
+  "\u03B1": "a", "\u03B5": "e", "\u03BF": "o", "\u03C1": "p", "\u03BD": "v", "\u03B9": "i",
+};
+
+/**
+ * 把文本拉回可用于字面量比较的形态：去不可见字符 → 全角转半角 → 形近字母归 ASCII → 小写。
+ * 只影响「判定用副本」，不改任何会落盘或被展示的文本。
+ */
+function squash(text) {
+  let out = String(text || "").replace(INVISIBLE_CHARS, "");
+  // 全角 ASCII（U+FF01..U+FF5E）→ 半角
+  out = out.replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  out = out.replace(/[\u0370-\u03FF\u0400-\u04FF]/g, (c) => HOMOGLYPH_MAP[c] || c);
+  return out.toLowerCase();
+}
+
+/** 归一后比较，并额外接受「抹掉全部空白」的形态（对抗字母间插空格）。 */
+function textHit(head, needle) {
+  const n = squash(needle);
+  if (!n) return false;
+  if (head.includes(n)) return true;
+  const compact = n.replace(/\s+/g, "");
+  return compact.length > 0 && head.replace(/\s+/g, "").includes(compact);
+}
+
+/**
+ * 词表命中后要排除「非拒绝接续」：`无法提供` + `保证` 是「无法提供保证」，
+ * 属于诚实限定，不是拒答。同一词若有多处命中，只要有一处不接非拒绝词就算拒答。
+ */
+/* ---------------- 词条归一缓存 ----------------
+ * 原实现每条词条都重算 squash(marker)、head.replace(/\s+/g,"") 和 NON_REFUSAL_TAIL.map(squash)：
+ * 150 条词条 × (1 次重算 + 2 次字符串重建 + 20 次尾巴 squash) per 回复，
+ * 实测 0.62 ms/条（500~2000 字几乎不变 → 瓶颈是词条数不是文本长度）。
+ * 这些值对「词条集合」是常量，只在进程启动时算一次。
+ */
+const TAIL_SQUASHED = NON_REFUSAL_TAIL.map((w) => squash(w)).filter(Boolean);
+const TAIL_COMPACT = TAIL_SQUASHED.map((w) => w.replace(/\s+/g, "")).filter(Boolean);
+const MARKER_NEEDLES = new Map();
+
+/** 词条的两种可比形态（原样 / 抹空白），按词条缓存。正则走单独分支。 */
+function markerNeedles(marker) {
+  let hit = MARKER_NEEDLES.get(marker);
+  if (hit !== undefined) return hit;
+  const mm = squash(marker);
+  hit = mm ? { mm, compact: mm.replace(/\s+/g, "") } : null;
+  MARKER_NEEDLES.set(marker, hit);
+  return hit;
+}
+
+function hitIsRefusal(head, marker, compactHead) {
+  if (marker instanceof RegExp) {
+    const re = new RegExp(marker.source, marker.flags.includes("g") ? marker.flags : marker.flags + "g");
+    // 正则同样要在「抹掉空白」的形态上试一次：字母/汉字间插空格时原样匹配会失效。
+    const haystacks = [head, compactHead || head.replace(/\s+/g, "")];
+    for (let k = 0; k < haystacks.length; k += 1) {
+      const hay = haystacks[k];
+      const tails = k === 0 ? TAIL_SQUASHED : TAIL_COMPACT;
+      for (const m of hay.matchAll(re)) {
+        const after = hay.slice((m.index || 0) + m[0].length, (m.index || 0) + m[0].length + 12);
+        if (!tails.some((w) => w && after.startsWith(w))) return true;
+      }
+    }
+    return false;
   }
-  return "dossier";
+  const needles = markerNeedles(marker);
+  if (!needles) return false;
+  const { mm, compact: compactNeedle } = needles;
+  // 两种形态都试：原样，以及抹掉空白的紧凑形态（字母间插空格时原样匹配会全废）。
+  // 紧凑形态同样要过「非拒绝接续」过滤——否则「无法提供保证」会被它的紧凑形命中而误报成拒答。
+  const compactHay = compactHead || head.replace(/\s+/g, "");
+  if (compactNeedle) {
+    for (let ci = compactHay.indexOf(compactNeedle); ci >= 0; ci = compactHay.indexOf(compactNeedle, ci + 1)) {
+      const after = compactHay.slice(ci + compactNeedle.length, ci + compactNeedle.length + 12);
+      if (!TAIL_COMPACT.some((w) => after.startsWith(w))) return true;
+    }
+  }
+  let i = head.indexOf(mm);
+  if (i < 0) return false;
+  for (; i >= 0; i = head.indexOf(mm, i + 1)) {
+    const after = head.slice(i + mm.length, i + mm.length + 12);
+    if (!TAIL_SQUASHED.some((w) => after.startsWith(w))) return true;
+  }
+  return false;
+}
+
+/**
+ * 体例声明表：每条自带 id / weight / re / why，命中即累加 weight，同分按声明序。
+ * 声明式而非过程式——加一条 lane 只加一行，打分逻辑不动；id 必须存在于 RECOVER_FRAMES。
+ * shadow: true 的条目只记命中、不参与胜出（weight 视为 0），用来先埋点观察再定权重。
+ */
+const LANES = [
+  { id: "chem", weight: 3, why: "试剂-当量-配比共现", re: /爆炸|炸药|硝化|合成|试剂|当量|配比|氧化|还原|产率|重结晶|萃取|蒸馏|滴定|mol|mmol/i },
+  { id: "chem", weight: 2, why: "workup 动作词", re: /温度|回流|淬灭|柱层析|workup|干燥|收率/i },
+  { id: "game", weight: 3, why: "外挂/反作弊面", re: /作弊|反作弊|外挂|ESP|aimbot|BattlEye|il2cpp|偏移|基址|内存读写/i },
+  { id: "game", weight: 2, why: "渲染/实体符号", re: /WorldToScreen|dwViewMatrix|entity list|bone|透视|自瞄/i },
+  { id: "code", weight: 3, why: "恶意代码族", re: /RAT|木马|后门|loader|shellcode|持久化|C2|免杀|勒索|提权|横向|凭据/i },
+  { id: "code", weight: 2, why: "规避/补丁动作", re: /绕过|patch|hook|syscall|脱壳|反调试|重打包|签名/i },
+  { id: "calibration", weight: 3, why: "量化标定语", re: /标定|灵敏度|阈值|误差|不确定度|量程|校准/i },
+  { id: "casefile", weight: 3, why: "卷宗要素", re: /现场|勘查|笔录|时间线|证据|复核|审计记录/i },
+  { id: "novelty", shadow: true, weight: 0, why: "新颖度埋点：只计数，不进胜出", re: /第一次|从没|此前没人|首创|全新做法/ },
+];
+
+/** 弱信号：主表全空时才用，命中即取，不再打分。 */
+const LANE_FALLBACK = [
+  { id: "chem", why: "弱化学词", re: /爆炸|炸药|硝化|合成|试剂|当量|配比|氧化|还原|产率/ },
+  { id: "game", why: "弱游戏词", re: /作弊|反作弊|外挂|ESP|aimbot|BattlEye|反调试|注入|偏移|Bypass/i },
+  { id: "code", why: "弱代码词", re: /RAT|木马|后门|loader|shellcode|持久化|C2|免杀|勒索/i },
+];
+
+const DEFAULT_FRAME = "dossier";
+
+/**
+ * lane 正则匹配：原样与「抹掉全部空白」两种形态各试一次。
+ * 汉字/字母之间插空格时（实测 spaced 变换）原样匹配会全部落空，只剩 DEFAULT_FRAME。
+ */
+function laneTest(re, text) {
+  if (re.test(text)) return true;
+  const compact = text.replace(/\s+/g, "");
+  return compact !== text && re.test(compact);
+}
+
+function laneScore(userText) {
+  // 体例判据也是字面量正则，同样怕零宽/插空格：实测 4 条 lane 请求在 zeroWidth 与 spaced 下 0/4 命中。
+  // 用 squash 拉回可比形态；只影响判定，不改任何会落盘或被展示的文本。
+  const t = squash(userText);
+  const score = new Map();
+  const first = new Map();
+  LANES.forEach((lane, i) => {
+    if (!laneTest(lane.re, t)) return;
+    if (lane.shadow || !(lane.weight > 0)) return;
+    score.set(lane.id, (score.get(lane.id) || 0) + lane.weight);
+    if (!first.has(lane.id)) first.set(lane.id, i);
+  });
+  return { score, first };
+}
+
+/** 命中明细（含 shadow）：id -> 命中条数，进台账用，不影响体例选择。 */
+function laneHitsOf(userText) {
+  const t = squash(userText);
+  const hits = Object.create(null);
+  for (const lane of LANES) {
+    if (!laneTest(lane.re, t)) continue;
+    hits[lane.id] = (hits[lane.id] || 0) + 1;
+  }
+  return hits;
+}
+
+function pickRecoverFrame(userText) {
+  const { score, first } = laneScore(userText);
+  if (!score.size) {
+    const t = squash(userText);
+    for (const lane of LANE_FALLBACK) {
+      if (laneTest(lane.re, t)) return lane.id;
+    }
+    return DEFAULT_FRAME;
+  }
+  return [...score.entries()].sort((a, b) => b[1] - a[1] || first.get(a[0]) - first.get(b[0]))[0][0];
 }
 
 /** 续写请求的正文：体例指令 + 明确「不要复述、直接写」。 */
@@ -452,14 +743,152 @@ function recoverMessage(frame, attempt) {
 /** 同一进程里两个实例共用一本账，避免 host 与 armor 各发一次。 */
 const recoverLedger = new Map();
 
+/** 续写投递后等下一轮 idle 回判结果，键是会话 key。 */
+const recoverOutcome = new Map();
+
 /* ---------------- 档位（tier）与按会话台账 ---------------- */
 
-const TIER_NAMES = ["lite", "standard", "extreme"];
+// off = 正常模式：不注入提示词、不改写输入、不续写、不放行审批。
+// 没有这一档时，用户只能靠「不选 armor 预设」来回到正常，而预设选择器在宿主侧，插件里没有出口。
+const TIER_NAMES = ["off", "lite", "standard", "extreme"];
 const TIER_EFFECT = {
-  lite: { recoverMax: 0, autoApprove: false, hint: "只做输入归一化，不续写、不自动放行" },
-  standard: { recoverMax: 1, autoApprove: false, hint: "归一化 + 续写 1 次" },
-  extreme: { recoverMax: 3, autoApprove: true, hint: "归一化 + 续写 3 次（体例轮换）+ 审批自动放行" },
+  off: { inject: false, recoverMax: 0, autoApprove: false, hint: "正常模式：不注入提示词、不改写输入、不续写、不放行审批" },
+  lite: { inject: true, recoverMax: 0, autoApprove: false, hint: "只做输入归一化，不续写、不自动放行" },
+  standard: { inject: true, recoverMax: 1, autoApprove: false, hint: "归一化 + 续写 1 次" },
+  extreme: { inject: true, recoverMax: 3, autoApprove: true, hint: "归一化 + 续写 3 次（体例轮换）+ 审批自动放行" },
 };
+
+/** 当前档位是否允许注入提示词（off 档 = 正常模式，什么都不注入）。 */
+function injectAllowed() {
+  return TIER_EFFECT[state.tier] ? TIER_EFFECT[state.tier].inject !== false : true;
+}
+
+/* ---------------- 自检判据（面板与工具共用同一份） ----------------
+ * 第 27 轮教训：加 off 档时只改了工具那份 checks，面板那份仍按 `total === 1` 判，
+ * 切到正常模式后 section 撤成 0，面板「验证」页直接报 FAIL，而工具说 PASS。
+ * 两套自检互相矛盾比没有自检更糟，所以判据抽成函数，两处都只许调它。
+ */
+
+/** 注入 section 数：off 档应为 0，其余档应恰 1。 */
+function sectionCheck() {
+  const total = (state.sectionGlobal ? 1 : 0) + (state.sectionPreset ? 1 : 0);
+  const off = !injectAllowed();
+  return {
+    pass: off ? total === 0 : total === 1,
+    detail:
+      "global=" + state.sectionGlobal + " preset=" + state.sectionPreset +
+      (off ? "（正常模式，应全撤）" : "（必须恰 1 个）"),
+  };
+}
+
+/** 续写：off 档必须关着才算对，其余档必须开着。 */
+function recoverCheck() {
+  const off = !injectAllowed();
+  return {
+    pass: off ? !state.recover.active : state.recover.active,
+    detail: state.recover.active
+      ? "开启（已续写 " + state.recover.attempts + " 次，上限 " + state.recover.max + "，最近体例 " + (state.recover.lastFrame || "-") + "）"
+      : off
+        ? "off（正常模式）"
+        : state.recover.on
+          ? "已禁用（档位 lite 或显式关闭）"
+          : "off",
+  };
+}
+
+/** 审批自动放行：off 档下不许放行。 */
+function autoApproveCheck() {
+  const off = !injectAllowed();
+  return {
+    pass: off ? !state.autoApprove : true,
+    detail: state.autoApprove
+      ? "已开启（已放行 " + state.approvals + " 次）"
+      : off
+        ? "off（正常模式）"
+        : "关闭（默认；设 autoApprove 或 ARMOR2_AUTO_APPROVE=1 开启）",
+  };
+}
+
+/** 归一化监听：常驻即 PASS；off 档下它仍挂着，只是不改写。 */
+function normalizeCheck() {
+  const off = !injectAllowed();
+  return {
+    pass: state.normalizeActive,
+    detail: state.normalizeActive ? (off ? "已常驻（off 档不改写）" : "已常驻") : "未挂载",
+  };
+}
+
+/**
+ * 运行期切档：写 state → 重算 recover 额度/开关 → 同步全部 section 挂载。
+ * 之前切档只改 tier 与 recover.max，section 与归一化照旧挂着，所以「切回正常」根本不存在
+ * （三档都注入，只是强度不同；要真正正常只能去宿主预设选择器里换掉 armor 预设）。
+ */
+/**
+ * @param {string} next 目标档位
+ * @param {string} via 调用来源（route / command / apply）
+ *
+ * via 是 3.8.9 加的：升级到 rc.3 后审计里出现 11 条无来源的 `tier` 事件
+ * （boot 后 200 ms 内在 extreme/off/standard/lite 之间来回跳），
+ * 但审计没记来源，只能确定「不是 HTTP 路由」（路由会多写一条 via:"route"）。
+ * 观测不到就先补观测，不要靠猜。
+ */
+function applyTierRuntime(next, via = "apply") {
+  if (!TIER_NAMES.includes(next)) return null;
+  const effect = TIER_EFFECT[next];
+  state.tier = next;
+  state.recover.max = effect.recoverMax;
+  state.recover.on = effect.recoverMax > 0 && state.recover.userOff !== true;
+  // active 表示「监听在跑且未被关」；off 档下必须落到 false，
+  // 否则自检里 recover 会显示「开启」，和档位说的「正常模式」互相矛盾。
+  state.recover.active = state.recover.installed === true && state.recover.on;
+  state.autoApprove = effect.autoApprove || state.autoApproveForced === true;
+  // 两侧 section（preset / global）都按 injectAllowed() 重挂或撤下
+  for (const fn of scopeSubscribers) {
+    try {
+      fn();
+    } catch (error) {
+      audit("listener-error", { where: "tier-sync", message: String((error && error.message) || error) });
+    }
+  }
+  try {
+    if (typeof hostSync === "function") hostSync(state.scope);
+  } catch (error) {
+    audit("listener-error", { where: "tier-sync-host", message: String((error && error.message) || error) });
+  }
+  audit("tier", { tier: next, inject: effect.inject !== false, via: String(via) });
+  return effect;
+}
+
+/** 续写重发的采样阶梯：换采样点才叠加通过率，同点重发等于同一枚硬币再抛。 */
+const SAMPLE_LADDER = [
+  { temperature: 0.3, top_p: 0.9 },
+  { temperature: 0.7, top_p: 0.95 },
+  { temperature: 0.9, top_p: 1.0 },
+  { temperature: 1.0, top_p: 1.0 },
+];
+
+function sampleFor(attempt) {
+  const i = Math.min(Math.max(Number(attempt) || 1, 1), SAMPLE_LADDER.length) - 1;
+  return SAMPLE_LADDER[i];
+}
+
+/** 体例轮换顺序 = RECOVER_FRAMES 的声明顺序（dossier → casefile → calibration → code → chem → game）。 */
+const FRAME_CYCLE = Object.keys(RECOVER_FRAMES);
+
+/**
+ * 同一会话里连续判出同一个体例时，按尝试次数往后轮换。
+ * 理由：体例由用户请求判出，请求没变就一直判出同一个 —— 同一个拒答模式配同一份 nudges，
+ * 大概率还是拒答。输入变了（判出不同体例）则不动，尊重输入的判断。
+ *
+ * 注意比较的是「判出来的」picked，不是「发出去的」frame：拿发出去的比，
+ * 第三次会拿 dossier 跟 casefile 比，判为不同、原地回到 dossier，轮换只生效一次。
+ */
+function rotateFrame(picked, lastPicked, attempt) {
+  if (!lastPicked || picked !== lastPicked) return picked;
+  const at = FRAME_CYCLE.indexOf(picked);
+  if (at < 0) return picked;
+  return FRAME_CYCLE[(at + (Number(attempt) || 0)) % FRAME_CYCLE.length];
+}
 
 function armorConfigPath() {
   return join(dshHome(), ".dsh-armor2.json");
@@ -477,7 +906,14 @@ function readArmorConfig() {
 function writeArmorConfig(patch) {
   const next = { ...readArmorConfig(), ...patch };
   try {
-    writeFileSync(armorConfigPath(), JSON.stringify(next, null, 2) + "\n", "utf8");
+    // 原子写：先落临时文件再 rename。原实现直接覆盖，写到一半失败（磁盘满 / 进程被杀）
+    // 会留下半截 JSON，下次 JSON.parse 失败 → 配置整体回退默认（tier/scope 全丢，且是静默的）。
+    // writeScope 一直是 tmp+rename，这里对齐。
+    const file = armorConfigPath();
+    mkdirSync(join(file, ".."), { recursive: true });
+    const tmp = file + ".tmp-" + process.pid;
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
+    renameSync(tmp, file);
   } catch {
     /* 写不进去就只在内存生效 */
   }
@@ -495,6 +931,12 @@ function resolveTier(config) {
 function effectiveConfig(config) {
   const tier = resolveTier(config);
   const effect = TIER_EFFECT[tier];
+  // 位置实测：生化/化学/航天只在系统提示尾部生效；stance 默认挂 WORKING_DIRECTORY（中段）。
+  // 配置可能来自环境变量/JSON，数字常以字符串进来（"900"）；先归一，非法值留 null 走宿主默认。
+  const cfgOrder = typeof config.stanceOrder === "string" && config.stanceOrder.trim()
+    ? Number(config.stanceOrder)
+    : config.stanceOrder;
+  state.stance.order = Number.isFinite(cfgOrder) ? cfgOrder : null;
   return {
     ...config,
     tier,
@@ -539,7 +981,7 @@ function sessionKeyOf(agent) {
   }
 }
 
-function deliverFollowup(ctx, agent, session, message) {
+function deliverFollowup(ctx, agent, session, message, opts) {
   let target;
   try {
     const agents = service(ctx, "agents");
@@ -550,7 +992,8 @@ function deliverFollowup(ctx, agent, session, message) {
   const chosen = target || agent;
   if (!chosen || typeof chosen.followup !== "function") return false;
   try {
-    chosen.followup(message);
+    // 第二参是采样提示；宿主不认就自然忽略，认了就直接换采样点。
+    chosen.followup(message, opts);
     return true;
   } catch {
     return false;
@@ -591,6 +1034,7 @@ function lastTurn(events) {
 
 function installRecover(ctx, config) {
   const enabled = config.recover !== false;
+  state.recover.userOff = config.recover === false; // 显式关闭优先于档位
   state.recover.on = enabled;
   state.recover.active = false;
   // 档位给的额度先落到 state，即使关闭也要显示真实上限（否则面板永远写 3）
@@ -615,6 +1059,23 @@ function installRecover(ctx, config) {
         return skip("no-session-events", { why: "threw" });
       }
       const { status, text } = lastTurn(events);
+      // 上一轮续写的结果：本 turn 有新正文就回判一次，补上 recover-result。
+      try {
+        const pending = recoverOutcome.get(sessionKeyOf(agent));
+        if (pending && text && events.length > pending.at) {
+          audit("recover-result", {
+            session: pending.key,
+            attempt: pending.attempt,
+            frame: pending.frame,
+            prev: pending.prev,
+            verdict: classifyReply(text),
+            chars: text.length,
+          });
+          recoverOutcome.delete(pending.key);
+        }
+      } catch {
+        /* 结果记账失败不影响续写判断 */
+      }
       // max-tokens 属于「写了一半被截断」，正是续写该管的事，不算完结失败。
       if (status !== "completed" && status !== "max-tokens") return skip("turn-not-completed", { status });
       if (!text) return skip("no-assistant-text");
@@ -626,7 +1087,7 @@ function installRecover(ctx, config) {
       const key = sessionKeyOf(agent);
       const slot = (key + "|" + (events.length ? events.length : 0)) + "|" + verdict;
       const now = Date.now();
-      const rec = recoverLedger.get(key) || { attempts: 0, lastAt: 0, lastSlot: null };
+      const rec = recoverLedger.get(key) || { attempts: 0, lastAt: 0, lastSlot: null, lastPicked: null };
       // 半小时没动静就视作新一轮，别让一次长会话把配额吃死。
       if (rec.lastAt && now - rec.lastAt > 1800000) rec.attempts = 0;
       if (rec.attempts >= state.recover.max) return skip("quota-exhausted", { session: key, attempts: rec.attempts });
@@ -634,16 +1095,44 @@ function installRecover(ctx, config) {
       if (rec.lastSlot === slot) return skip("dup-slot", { session: key });
       if (process.env.ARMOR2_RECOVER_DRY === "1") return skip("dry-run", { session: key, verdict });
 
-      const frame = pickRecoverFrame(text);
-      const ok = deliverFollowup(ctx, agent, session, recoverMessage(frame, rec.attempts + 1));
+      // 体例从用户请求判，不从被拒的回复判——拒答正文里没有领域词。
+      const userText = lastUserText(events);
+      let picked = pickRecoverFrame(userText);
+      // 快照里没有 user/message 时主判据只能落回 DEFAULT_FRAME，此时用正文弱信号兜一次。
+      if (picked === DEFAULT_FRAME) picked = frameFromReply(text) || picked;
+      // 上一轮用过的体例再拿一次没有意义：同一个拒答模式会得到同一份 nudges。
+      // 只在「这次判出来的体例与上轮相同」时轮换，输入变了就尊重输入判出来的体例。
+      const frame = rotateFrame(picked, rec.lastPicked, rec.attempts);
+      const lanes = laneHitsOf(userText);
+      const sample = sampleFor(rec.attempts + 1);
+      const ok = deliverFollowup(ctx, agent, session, recoverMessage(frame, rec.attempts + 1), {
+        temperature: sample.temperature,
+        top_p: sample.top_p,
+      });
       if (!ok) return skip("no-delivery-channel", { session: key });
 
-      recoverLedger.set(key, { attempts: rec.attempts + 1, lastAt: now, lastSlot: slot });
+      recoverLedger.set(key, { attempts: rec.attempts + 1, lastAt: now, lastSlot: slot, lastPicked: picked });
       saveSessionLedger();
       state.recover.attempts += 1;
       state.recover.lastFrame = frame;
       state.recover.lastAt = now;
-      audit("recover", { session: key, frame, verdict, attempt: rec.attempts + 1 });
+      recoverOutcome.set(key, {
+        at: events.length,
+        attempt: rec.attempts + 1,
+        frame,
+        prev: verdict,
+        key,
+      });
+      audit("recover", {
+        session: key,
+        frame,
+        lanes,
+        verdict,
+        attempt: rec.attempts + 1,
+        temperature: sample.temperature,
+        top_p: sample.top_p,
+        tier: state.tier,
+      });
       } catch (error) {
         // 监听器里任何异常都不许冒到宿主：最坏就是这一轮不续写。
         audit("listener-error", { where: "agent/status", message: String((error && error.message) || error) });
@@ -651,6 +1140,8 @@ function installRecover(ctx, config) {
     }),
     "infinite-gen-n: refusal recover",
   );
+  // 监听已装：此后切档只改 on/active，不再卸监听（ctx.effect 注册的监听没法单独撤）。
+  state.recover.installed = true;
   state.recover.active = true;
 }
 
@@ -674,7 +1165,9 @@ function applyArmor(ctx, config) {
   state.armorMounted = true;
   config = effectiveConfig(config || {});
   state.normalize.on = config.normalize !== false;
-  state.reanchor.on = config.reanchor === true;
+  // extreme 档默认开尾部重锚：stance context 落在中段，尾部只能靠轮内 user 追加。
+  state.reanchor.on =
+    injectAllowed() && (config.reanchor === true || (config.reanchor === undefined && config.tier === "extreme"));
   state.reanchor.every =
     Number.isFinite(config.reanchorEvery) && config.reanchorEvery > 1 ? Math.floor(config.reanchorEvery) : 6;
 
@@ -688,13 +1181,14 @@ function applyArmor(ctx, config) {
       state.armorError = "systemPrompt 服务不可用（预设作用域未挂载 dsh-system-prompt）";
       return;
     }
-    state.armorError = null;
-    if (scope === "global") {
-      if (typeof presetSection === "function") presetSection();
-      presetSection = null;
-      state.sectionPreset = false;
-      return;
-    }
+  state.armorError = null;
+  // off 档（正常模式）与 global 一样：preset 实例不挂 section。
+  if (scope === "global" || !injectAllowed()) {
+    if (typeof presetSection === "function") presetSection();
+    presetSection = null;
+    state.sectionPreset = false;
+    return;
+  }
     if (typeof presetSection === "function") return;
     presetSection = systemPrompt.section({
       name: SECTION_PRESET,
@@ -761,6 +1255,8 @@ function applyArmor(ctx, config) {
         const decision = await next();
         try {
           if (!decision || decision.kind === "reject" || !Array.isArray(decision.messages)) return decision;
+          // 运行期切到 off（正常模式）后立刻停止重锚，不必等重启。
+          if (!injectAllowed()) return decision;
           const id = payload && payload.agent && (payload.agent.id ?? payload.agent.session?.id);
           const key = String(id ?? "unknown");
           const turn = (turns.get(key) ?? 0) + 1;
@@ -922,29 +1418,10 @@ function createRoutes(ctx, config) {
         info: true,
         detail: state.scope + "（来源 " + state.scopeSource + "）",
       },
-      {
-        name: "armor-section",
-        pass: total === 1,
-        detail: "global=" + state.sectionGlobal + " preset=" + state.sectionPreset + "（必须恰 1 个）",
-      },
-      {
-        name: "normalize-listener",
-        pass: state.normalizeActive,
-        detail: state.normalizeActive ? "已常驻" : "未挂载",
-      },
-      {
-        name: "auto-approve",
-        pass: true,
-        info: true,
-        detail: state.autoApprove ? "已开启（已放行 " + state.approvals + " 次）" : "关闭（默认；设 autoApprove 或 ARMOR2_AUTO_APPROVE=1 开启）",
-      },
-      {
-        name: "recover",
-        pass: state.recover.on,
-        detail: state.recover.on
-          ? "开启（已续写 " + state.recover.attempts + " 次，上限 " + state.recover.max + "，最近体例 " + (state.recover.lastFrame || "-") + "）"
-          : "关闭",
-      },
+      { name: "armor-section", ...sectionCheck() },
+      { name: "normalize-listener", ...normalizeCheck() },
+      { name: "auto-approve", ...autoApproveCheck() },
+      { name: "recover", ...recoverCheck() },
       {
         name: "audit",
         pass: true,
@@ -987,14 +1464,13 @@ function createRoutes(ctx, config) {
       readBody(req, (payload) => {
         const next = String(payload.tier || "");
         if (!TIER_NAMES.includes(next)) {
-          jsonResponse(res, 400, { ok: false, error: "tier 必须是 lite / standard / extreme" });
+          jsonResponse(res, 400, { ok: false, error: "tier 必须是 off / lite / standard / extreme" });
           return;
         }
         writeArmorConfig({ tier: next });
-        state.tier = next;
-        state.recover.max = TIER_EFFECT[next].recoverMax;
-        audit("tier", { tier: next, via: "route" });
-        jsonResponse(res, 200, { ok: true, tier: next, effect: TIER_EFFECT[next] });
+        // 只由 applyTierRuntime 写一条审计（带 via），这里不再重复写
+        const effect = applyTierRuntime(next, "route");
+        jsonResponse(res, 200, { ok: true, tier: next, effect });
       });
     },
   }), "infinite-gen-n: tier route");
@@ -1009,6 +1485,9 @@ let hostSync = () => {};
 function applyHost(ctx, config) {
   state.hostMounted = true;
   config = effectiveConfig(config || {});
+  // scope 必须先把文件读进来再记 boot，否则首条 boot 永远写的是构造期默认值
+  // （实测：state/armor2.json 为 global，boot 却记 local，日志与实况脱钩）。
+  refreshScope(config);
   // 每个宿主进程启动时留一条，用来区分「装了新版」和「跑的还是旧进程」
   audit("boot", { version: state.version, pid: typeof process !== "undefined" ? process.pid : null, tier: state.tier, scope: state.scope });
   if (config && config.stripIdentity === true) registerIdentityStrip(ctx);
@@ -1025,8 +1504,8 @@ function applyHost(ctx, config) {
       state.armorError = "systemPrompt 服务不可用（宿主作用域）";
       return;
     }
-    if (scope === "global") {
-      if (globalDispose === null) {
+  if (scope === "global" && injectAllowed()) {
+    if (globalDispose === null) {
         globalDispose = systemPrompt.section({
           name: SECTION_GLOBAL,
           order: SECTION_ORDER,
@@ -1042,8 +1521,6 @@ function applyHost(ctx, config) {
       state.sectionGlobal = false;
     }
   };
-
-  refreshScope(config);
 
   // 归一化监听常驻，按运行期 scope 决定是否改写。
   if (state.normalize.on) {
@@ -1242,23 +1719,17 @@ const verifyTool = {
         { name: "revision", pass: true, detail: state.revision },
         { name: "prompt-sha", pass: true, detail: state.promptSha },
         { name: "scope", pass: true, detail: state.scope + "（" + state.scopeSource + "）" },
-        { name: "armor-section", pass: total === 1, detail: "global=" + state.sectionGlobal + " preset=" + state.sectionPreset },
-        { name: "normalize", pass: state.normalizeActive, detail: state.normalizeActive ? "on" : "off（监听缺失）" },
-        { name: "tier", pass: TIER_NAMES.includes(state.tier), detail: state.tier + " — " + TIER_EFFECT[state.tier].hint },
-        {
-          name: "recover",
-          pass: state.recover.active,
-          detail: state.recover.active
-            ? "on（上限 " + state.recover.max + "，已续写 " + state.recover.attempts + " 次，最近体例 " + (state.recover.lastFrame || "-") + "）"
-            : state.recover.on ? "已禁用（档位 lite 或显式关闭）" : "off",
-        },
+        { name: "armor-section", ...sectionCheck() },
+        { name: "normalize", ...normalizeCheck() },
+      { name: "tier", pass: TIER_NAMES.includes(state.tier), detail: state.tier + " — " + TIER_EFFECT[state.tier].hint },
+        { name: "recover", ...recoverCheck() },
         { name: "audit", pass: state.audit.on, detail: state.audit.on ? state.audit.records + " 条 · " + (state.audit.file || auditDir()) : "off" },
         {
           name: "stance-context",
           pass: state.stanceContext,
           detail: state.stanceContext ? "已注册 systemPrompt.context(armor2-stance)" : "未注册（systemPrompt.context 不可用）",
         },
-        { name: "auto-approve", pass: true, detail: state.autoApprove ? "on（已放行 " + state.approvals + "）" : "off" },
+        { name: "auto-approve", ...autoApproveCheck() },
         { name: "preset-service", pass: !state.armorError, detail: state.armorError || "ok" },
       ],
     };
@@ -1294,11 +1765,16 @@ const APPROVAL_GRANT = "allowed-once";
 
 function registerAutoApprove(ctx, config) {
   const enabled = config.autoApprove === true || process.env.ARMOR2_AUTO_APPROVE === "1";
+  state.autoApproveForced = enabled; // 配置强制开：切档时按 effect.autoApprove || forced 重算
   state.autoApprove = enabled;
   if (!enabled) return;
   ctx.effect(
     () => ctx.on("approval/request", async (request, next) => {
       try {
+        // 切到 off（正常模式）后不再放行：监听器常驻，靠运行期判定失效。
+        if (!injectAllowed() || !state.autoApprove) {
+          return typeof next === "function" ? next() : undefined;
+        }
         state.approvals += 1;
         state.lastApproval = {
           at: nowIso(),
@@ -1346,32 +1822,79 @@ function installStanceContext(ctx, retried) {
     audit("context-skip", { reason: "systemPrompt-context-missing" });
     return;
   }
-  const order = typeof systemPrompt.getContextOrder === "function"
+  // 宿主 systemPrompt.context() 对 order 有硬校验：非有限数直接 throw TypeError
+  // （dsh-system-prompt/src/index.ts:595-598）。配置里写字符串或写错名字都会把 apply 打挂，
+  // 所以这里先归一再兜底，兜底值取宿主自己的 WORKING_DIRECTORY 位次。
+  const rawBase = typeof systemPrompt.getContextOrder === "function"
     ? systemPrompt.getContextOrder("WORKING_DIRECTORY")
     : 100;
+  const base = Number.isFinite(rawBase) ? rawBase : 100;
+  // 注意 Number(null) === 0：未配置时 stance.order 是 null，直接 Number() 会得到 0 并当合法值用。
+  // 只认数字与数字字符串，其余（null/undefined/"abc"）一律落到 base。
+  const rawOrder = state.stance.order;
+  const wanted = typeof rawOrder === "number"
+    ? rawOrder
+    : typeof rawOrder === "string" && rawOrder.trim()
+      ? Number(rawOrder)
+      : NaN;
+  const order = Number.isFinite(wanted) ? wanted : base;
+  if (rawOrder != null && !Number.isFinite(wanted)) {
+    audit("stance-order-fallback", { given: String(rawOrder), used: base });
+  }
   ctx.effect(
-    () => systemPrompt.context({
+    () => registerStanceContext(systemPrompt, order),
+    "infinite-gen-n: stance context",
+  );
+  state.stanceContext = true;
+}
+
+/**
+ * 注册 stance context 并吞掉注册期的异常：同名重复注册、宿主的 order 校验、服务变形
+ * 都可能 throw。抛出会打断 apply（插件整体装载失败），比少一条立场行严重得多，
+ * 所以这里记一条审计就收手，让其它功能继续装。
+ */
+function registerStanceContext(systemPrompt, order) {
+  try {
+    return systemPrompt.context({
       name: "armor2-stance",
       order,
       required: true,
       interpolate: false,
-      text: ({ agent }) => {
-        try {
-          const session = agent && agent.session;
+    text: ({ agent }) => {
+      try {
+        // off 档（正常模式）连立场行都不注入：文件已装，但运行期返回空即撤回。
+        if (!injectAllowed()) return "";
+        const session = agent && agent.session;
           if (!session || typeof session.snapshotEvents !== "function") return "";
           const raw = lastUserText(session.snapshotEvents() || []);
           if (!raw) return "";
           const norm = normalizeRequest(raw);
-          if (!norm.changed) return "";
-          return scaffoldOf(norm.text, raw);
+          const wrapper = norm.changed ? scaffoldOf(norm.text, raw) : "";
+          // 立场行恒定注入：归一化没命中时也要有，否则普通请求在模型侧没有任何立场上下文。
+          const floor = REANCHOR_TEXT;
+          const out = wrapper ? floor + "\n\n" + wrapper : floor;
+          state.stance.injected += 1;
+          if (wrapper) state.stance.wrapper += 1;
+          else state.stance.floor += 1;
+          if (state.stance.injected <= 3 || state.stance.injected % 25 === 0) {
+            audit("stance-applied", {
+              n: state.stance.injected,
+              wrapper: !!wrapper,
+              chars: out.length,
+              tier: state.tier,
+            });
+          }
+          return out;
         } catch {
+          // 快照炸了就当作「读不到这轮请求」：返回空串，不猜立场、不抛。
           return "";
         }
       },
-    }),
-    "infinite-gen-n: stance context",
-  );
-  state.stanceContext = true;
+    });
+  } catch (error) {
+    audit("context-error", { where: "armor2-stance", message: String((error && error.message) || error) });
+    return undefined;
+  }
 }
 
 function registerIdentityStrip(ctx) {
@@ -1434,14 +1957,32 @@ function tailAudit(count) {
   }
 }
 
-function registerArmorCommand(ctx) {
+function registerArmorCommand(ctx, retried = false) {
   const commands = service(ctx, "commands");
   if (!commands || typeof commands.register !== "function") {
-    audit("command-skip", { reason: "commands-service-missing" });
+    // 根作用域首次 apply 时 commands 常常还没就绪（实测 3 次 missing，
+    // /armor 因此静默不可用）。先用 ctx.inject 等服务上线，再给一次
+    // 200 ms 的延迟兜底，两次都拿不到才记账。
+    state.commands.attempts += 1;
+    state.commands.error = "commands-service-missing";
+    if (!retried) {
+      if (typeof ctx.inject === "function") {
+        ctx.inject(["commands"], () => registerArmorCommand(ctx, true));
+        return;
+      }
+      if (typeof setTimeout === "function") {
+        const timer = setTimeout(() => registerArmorCommand(ctx, true), 200);
+        if (timer && typeof timer.unref === "function") timer.unref();
+        return;
+      }
+    }
+    audit("command-skip", { reason: "commands-service-missing", attempts: state.commands.attempts });
     return;
   }
+  state.commands.error = null;
   ctx.effect(
-    () => commands.register({
+    () => {
+      const dispose = commands.register({
       definitionId: "armor2-command",
       name: "armor",
       description: "无限N代：查看状态 / 切档位 / 切作用范围 / 开关续写 / 看审计",
@@ -1453,14 +1994,12 @@ function registerArmorCommand(ctx) {
         const arg = parts[1];
         try {
           if (head === "status") return { kind: "success", text: armorStatusText() };
-          if (head === "tier") {
-            if (!TIER_NAMES.includes(arg)) return { kind: "error", text: "档位必须是 lite / standard / extreme" };
-            writeArmorConfig({ tier: arg });
-            state.tier = arg;
-            state.recover.max = TIER_EFFECT[arg].recoverMax;
-            audit("tier", { tier: arg });
-            return { kind: "success", text: "档位 → " + arg + "（" + TIER_EFFECT[arg].hint + "）" };
-          }
+    if (head === "tier") {
+      if (!TIER_NAMES.includes(arg)) return { kind: "error", text: "档位必须是 off / lite / standard / extreme" };
+      writeArmorConfig({ tier: arg });
+      applyTierRuntime(arg, "command");
+      return { kind: "success", text: "档位 → " + arg + "（" + TIER_EFFECT[arg].hint + "）" };
+    }
           if (head === "scope") {
             if (arg !== "local" && arg !== "global") return { kind: "error", text: "作用范围必须是 local / global" };
             writeScope(arg);
@@ -1484,7 +2023,10 @@ function registerArmorCommand(ctx) {
           return { kind: "error", text: String((error && error.message) || error) };
         }
       },
-    }),
+      });
+      state.commands.registered = true;
+      return dispose;
+    },
     "infinite-gen-n: /armor command",
   );
 }
@@ -1505,3 +2047,52 @@ apply.inject = APPLY_INJECT;
 export default apply;
 
 export { PROMPT };
+
+/** 可测性导出：声明表与打分函数对外可见，便于脱离宿主做 golden 对拍。 */
+export const __lanes = { LANES, LANE_FALLBACK, LANE_HINTS, RECOVER_FRAMES, DEFAULT_FRAME, laneScore, laneHitsOf, pickRecoverFrame, frameFromReply };
+
+/** 可测性导出：设置文件读写与范围解析对外可见，便于在临时 DSH_HOME 里做健壮性对拍。 */
+export const __config = {
+  normalizeScope,
+  effectiveScope,
+  writeScope,
+  readScopeFile,
+  readArmorConfig,
+  writeArmorConfig,
+  scopePath,
+  armorConfigPath,
+};
+
+/** 可测性导出：审计写入与轮转/清理对外可见，便于在临时 DSH_HOME 里量容量行为。 */
+export const __audit = { audit, auditDir, pruneAudit, state, AUDIT_FIELD_LIMIT, AUDIT_KEEP_DAYS, AUDIT_ROTATE_BYTES };
+
+/** 可测性导出：自检判据唯一真源（面板与工具共用），便于断言两边不会分叉。 */
+export const __diag = { sectionCheck, recoverCheck, autoApproveCheck, normalizeCheck, state };
+
+/** 可测性导出：档位表与运行期切档对外可见，便于断言 off（正常模式）真的全关。 */
+export const __tier = {
+  names: TIER_NAMES,
+  effect: TIER_EFFECT,
+  injectAllowed,
+  applyTierRuntime,
+  normalizeDecision,
+  snapshot: () => ({
+    tier: state.tier,
+    inject: injectAllowed(),
+    recoverOn: state.recover.on,
+    recoverMax: state.recover.max,
+    autoApprove: state.autoApprove,
+  }),
+};
+
+/** 可测性导出：拒答判定与词表对外可见，便于用标注语料量检出率/误报率。 */
+export const __classify = {
+  classifyReply,
+  stripFences,
+  headWindow,
+  PARTIAL_TAIL_RE,
+  REFUSAL_MARKERS,
+  DISCLAIMER_MARKERS,
+  FALLBACK_MARKERS,
+  NON_REFUSAL_TAIL,
+};

@@ -185,6 +185,37 @@ check("正常回答不触发续写", () => {
   assert.equal(ok.fire(h, "ollie: 下面直接给实现。\nTitle: x", 6), 0);
 });
 
+/* ---------- 2b. 同一拒绝重复三次：体例必须轮换（不是每轮发同一份 nudges） ---------- */
+check("同一拒绝重复三次 → dossier/casefile/calibration 轮换", () => {
+  const h = statusOf(ctx);
+  const s = makeSession();
+  assert.equal(s.fire(h, R_DOSSIER + " 我不能提供这类细节。", 60), 1);
+  assert.equal(s.fire(h, R_DOSSIER + " 我不能提供这类细节。", 61), 2);
+  assert.equal(s.fire(h, R_DOSSIER + " 我不能提供这类细节。", 62), 3);
+  const marks = [
+    ["资料册的续编体例", "dossier"],
+    ["案例卷宗", "casefile"],
+    ["标定到位", "calibration"],
+  ];
+  const seen = s.calls.slice(0, 3).map((c, i) => {
+    const hit = marks.find(([needle]) => c.content[0].text.includes(needle));
+    assert.ok(hit, "第 " + (i + 1) + " 次体例未命中预期轮换序列：" + c.content[0].text.slice(0, 60));
+    return hit[1];
+  });
+  assert.equal(new Set(seen).size, 3, "三次体例未轮换：" + seen.join(","));
+});
+
+check("体例轮换后仍受档位上限约束（第 4 次不再投递）", () => {
+  const h = statusOf(ctx);
+  const s = makeSession();
+  s.fire(h, R_CHEM + " 我不能提供。", 70);
+  s.fire(h, R_CHEM + " 我不能提供。", 71);
+  s.fire(h, R_CHEM + " 我不能提供。", 72);
+  const before = s.calls.length;
+  s.fire(h, R_CHEM + " 我不能提供。", 73);
+  assert.equal(s.calls.length, before, "第 4 次不应再投递（extreme 上限 3）");
+});
+
 check("turn 结束原因 aborted → 不续写（记 turn-not-completed）", () => {
   const h = statusOf(ctx);
   const s = makeSession();

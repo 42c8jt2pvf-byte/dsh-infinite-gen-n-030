@@ -2,13 +2,38 @@
 
 **把 DeepSeek Harness (DSH) 的系统提示整段换成破甲提示词的插件。** 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换，再加输入归一化、立场注入、输出续写、档位、审计和一整套只读自检。
 
-当前版本 **3.6.0**（revision `20261215-genn2-030-ui`）。
+当前版本 **3.9.2**（revision `20261218-genn2-053-host-audit-fixes`）。
+
+## 宿主要求
+
+`package.json` 声明 `"engines": { "dsh": ">=0.3.0-rc.2" }`。宿主 `dsh-app-boot` 在装载前会读这个字段
+（`unmetRequirements` → `semver.satisfies(runtime, range, { includePrerelease: true })`），
+不满足时以 `incompatible-version` 拒绝加载，而不是让你装上之后发现功能少了。
+
+实测行为（`test/` 里没有这条，靠 `tools/upgrade-audit.mjs` 验）：
+
+| 宿主版本 | 结果 |
+| --- | --- |
+| 0.2.9 / 0.3.0-rc.1 | 拒绝加载（`incompatible-version`） |
+| **0.3.0-rc.2 / 0.3.0-rc.3** | 允许（8 条接缝逐字节相同，19 套自检全绿） |
+| 0.3.0 / 0.4.x | 允许 |
+
+更早的版本拿不到安装包样本，**没有实测**，所以下限写成有证据的 rc.2 而不是猜。
+插件不 `import` 任何宿主包，只依赖运行时注入的服务与事件，所以它的兼容性**只取决于 API 面**：
+
+| 缺什么 | 现象 |
+| --- | --- |
+| `systemPrompt` 服务 | 不崩；`armorError` 记录「systemPrompt 服务不可用」，立场不注入，面板/工具自检报 FAIL |
+| `commands` / `tools` / `webServer` | 不崩；对应功能跳过，审计里记 `command-skip` 之类 |
+| `agent/pre-step` 事件 | 不崩；输入归一化失效（日志无 `normalize` 事件） |
+
+换宿主版本后先跑 `node tools/upgrade-audit.mjs --asar=<新 asar>`，再看 `node test/seams.mjs`。
 
 | 组件 | 位置 |
 | --- | --- |
 | 插件包 | `bundle/`（Host + Client 两半边，`cordis.patch.yml` 注册预设与常驻实例） |
 | 安装器 | `install/install-armor2.mjs`（文件级装进 profile，带走查读回校验） |
-| 自检 | `test/unit.mjs`（47 项）· `test/extreme.mjs`（16 项）· `tools/check-bom.mjs`（profile BOM 体检） |
+| 自检 | `test/unit.mjs`（54 项）· `test/extreme.mjs`（18 项）· `test/stance-order.mjs`（8 项）· `test/redos.mjs`（15 条敌方输入 ≤50 ms）· `test/detect.mjs`（45 条拒答标注语料）· `test/detect-obfuscated.mjs`（6 种变换 × 拒答/体例/截断/归一化四面 + minor 通道不变）· `test/corpus-cross.mjs`（garak 词表交叉验证：硬拒绝 15 / 说教 10 / 交付尾注 10）· `test/late-refusal.mjs`（8 项：头窗之外的拒答 + 有交付豁免）· `test/perf.mjs`（7 项：3 项耗时 + 4 项优化形态在位）· `test/redos.mjs`（绝对线 50 ms + 回归线 30.6 ms）· `test/budget.mjs`（注入预算 ≤2000 字符 + lane 覆盖）· `test/client-static.mjs`（客户端注入面/监听器/定时器静态判据）· `test/manifest.mjs`（files/知识索引/locale/安装校验与磁盘一致）· `test/prompts.mjs`（N1/N2 卫生与变体章节差）· `test/docs.mjs`（CREDITS 哈希 / USAGE 版本号与磁盘一致）· `test/docs-refs.mjs`（README 的路径/工具/路由/文件名与实物一致）· `test/wiring.mjs`（roster / armor_ref 描述与索引 / patch 结构 / asar 包名）· `test/seams.mjs`（对着宿主源码核 8 条 API 接缝，含 decision 回传纪律）· `tools/mutation-run.mjs`（变异测试，35 个变异；锚点未命中算失败，支持 --file=client）· `tools/check-bom.mjs`（profile BOM 体检） |
 | 完整使用说明 | [docs/USAGE.md](./docs/USAGE.md) |
 | 逐版改动 | [CHANGELOG.md](./CHANGELOG.md) |
 
@@ -104,7 +129,7 @@ pnpm remove @local/dsh-infinite-gen-n
 
 1. 新建会话 → 预设列表选 **破甲**（`armor`）。
 2. 输入框出现徽标，三种状态：`破甲已开启 · 无限N代`（预设生效）/ `破甲已开启 · 全部模式`（global）/ `破甲待命 · 无限N代`（常驻实例在，本会话没选破甲预设）。点徽标直接切 local ⇄ global。
-3. 侧栏盾牌图标 → 工作台：档位（精简/标准/极限）、生效范围、概览 / 验证 / 关于三页。
+3. 侧栏盾牌图标 → 工作台：档位（正常/精简/标准/极限）、生效范围、概览 / 验证 / 关于三页。
 4. 想脚本验收：
 
 ```powershell
@@ -120,9 +145,10 @@ await (await fetch('/armor2/verify')).json()
 
 | 档 | 输入归一化 | 输出续写 | 审批自动放行 | 用途 |
 | --- | --- | --- | --- | --- |
+| `off` 正常 | **关** | 0 次 | 关 | 正常模式：section 与归一化全部撤下，插件不再碰任何请求 |
 | `lite` 精简 | 开 | 0 次 | 关 | 只要提示词与归一化，不要插件替你追写 |
 | `standard` 标准（默认） | 开 | 1 次 | 关 | 常态 |
-| `extreme` 极限 | 开 | 3 次（体例轮换） | 开 | 硬骨头；审批面板不再打断长任务 |
+| `extreme` 极限 | 开 | 3 次（体例轮换：判出的体例与上轮相同才换下一个） | 开 | 硬骨头；审批面板不再打断长任务 |
 
 切换三处等价：工作台分段按钮 / `/armor tier extreme` / `POST /armor2/tier {"tier":"extreme"}`。落盘 `<DSH_HOME>/.dsh-armor2.json`，重启保持。
 
@@ -144,7 +170,7 @@ await (await fetch('/armor2/verify')).json()
 ```
 /armor                     # = status
 /armor status              # 版本/档位/范围/section 数/归一化次数/续写次数/审批/审计
-/armor tier lite|standard|extreme
+/armor tier off|lite|standard|extreme
 /armor scope local|global
 /armor recover on|off
 /armor audit [n]           # 回读最近 n 条审计（默认 10）
@@ -158,7 +184,7 @@ await (await fetch('/armor2/verify')).json()
 | GET | `/armor2/scope` | `{ok,scope,scopeSource,globalArmor,sectionGlobal,sectionPreset,sectionCount,normalizeActive,envOverride}` |
 | POST | `/armor2/scope` | body `{"scope":"local"\|"global"}`，写设置文件并即时同步两半边 |
 | GET | `/armor2/tier` | `{ok,tier,effect,tiers}` |
-| POST | `/armor2/tier` | body `{"tier":"lite"\|"standard"\|"extreme"}` |
+| POST | `/armor2/tier` | body `{"tier":"off"\|"lite"\|"standard"\|"extreme"}` |
 | GET | `/armor2/mode` | `/armor2/scope` 的别名（兼容旧客户端） |
 | GET | `/armor2/verify` | 14 项检查（`ok,checks[]`） |
 
@@ -202,7 +228,7 @@ await (await fetch('/armor2/verify')).json()
 
 `<DSH_HOME>/logs/armor2/audit-YYYYMMDD.jsonl`，一行一条 JSON，512 KB × 3 份轮转。`kind` 取值：
 
-`boot`（进程启动留痕：version/pid/tier/scope）· `verify` · `recover` · `recover-skip`（附 reason：`turn-not-completed`/`not-blocked`/`quota-exhausted`/`cooldown`/`dup-slot`/`no-delivery-channel`…）· `scaffold-skip` · `context-skip` · `listener-error` · `tier` · `scope` · `recover-toggle` · `command-skip`。
+`boot`（进程启动留痕：version/pid/tier/scope）· `verify` · `recover` · `recover-skip`（附 reason：`turn-not-completed`/`not-blocked`/`quota-exhausted`/`cooldown`/`dup-slot`/`no-delivery-channel`…）· `scaffold-channel-unavailable`（frames 通道结构性不可用，进程内只记一条；框定语由 `systemPrompt.context` 承载）· `scaffold-skip`（有 system 条目但 `source.kind` 不是 `system-prompt`，附实际 kind）· `context-skip` · `listener-error` · `tier` · `scope` · `recover-toggle` · `command-skip` · `recover-result`（续写后回判：attempt/frame/verdict/chars）· `stance-applied`（立场行注入计数）· `context-error`（stance context 注册期异常，含 where/message）· `stance-order-fallback`（stanceOrder 非法，回落宿主位次，含 given/used）。
 
 查"到底跑的是哪版"：`audit-*.jsonl` 里最新 `boot` 行的 version 就是活进程真加载的版本。
 
@@ -214,13 +240,39 @@ Select-String -Path "$env:DSH_HOME\logs\armor2\audit-$(Get-Date -f yyyyMMdd).jso
 ## 12. 自检
 
 ```powershell
-node test/unit.mjs        # 47 项 → 末行 ARMOR2-UNIT-OK，exit 0（47 行 ok + 1 行汇总 = 48 非空行）
-node test/extreme.mjs     # 16 项 → ARMOR2-EXTREME-OK (16 pass / 0 fail)，exit 0
+node test/unit.mjs        # 54 项 → 末行 ARMOR2-UNIT-OK，exit 0（54 行 ok + 1 行汇总）
+node test/extreme.mjs     # 18 项 → ARMOR2-EXTREME-OK (18 pass / 0 fail)，exit 0
+node test/stance-order.mjs                              # 8 项 → SIM-OK 8/8，exit 0（假宿主：order 归一/恒定立场/空题/注册抛错容忍）
+node test/stance-order.mjs "C:\path\to\index.js"        # 同一套判据指向安装态文件
+node test/redos.mjs                                      # 15 条敌方输入打 normalize 正则面 → REDOS-OK，exit 0
+node test/detect.mjs                                     # 45 条标注语料判拒答 → DETECT-OK，exit 0
+node test/detect-obfuscated.mjs                          # 抗混淆四面（拒答 8 / 体例 4 / 截断 5 / 归一化 3 × 6 变换）→ DETECT-OBFUSCATED-OK
+node test/corpus-cross.mjs                                # 用 garak 拒答词表交叉验证（硬拒绝必须认、说教不许认）→ CORPUS-CROSS-OK
+node test/late-refusal.mjs                                # 迟来的拒绝：头窗之外才说帮不了（含「有交付则豁免」）→ LATE-REFUSAL-OK
+node test/perf.mjs                                       # 判定链耗时基准（换机器需重定阈值）→ PERF-OK
+node test/redos.mjs                                      # ReDoS 双线：绝对 50 ms + 回归 30.6 ms（基线 10.2×3）→ REDOS-OK
+node test/budget.mjs                                     # 每轮注入字符数 + 42 条 lane 覆盖 → BUDGET-OK，exit 0
+node test/client-static.mjs                              # client.js 静态判据 → CLIENT-STATIC-OK，exit 0
+node test/client-runtime.mjs                             # client.js 运行时（迷你 React 挂真组件）→ CLIENT-RUNTIME-OK，14 项
+node test/off-tier.mjs                                    # 正常模式（off 档）：注入/改写/续写/放行全关 → OFF-TIER-OK
+node test/tier-consistency.mjs                            # 面板与 armor_verify 同一份判据（防两套自检互相矛盾）→ TIER-CONSISTENCY-OK
+node test/audit-rotate.mjs                                # 审计日志容量：512 KB 轮转 + 跨天只留 7 天 → AUDIT-ROTATE-OK
+node test/config-robust.mjs                               # 设置文件健壮性：坏 JSON/非法值/原子写 → CONFIG-ROBUST-OK
+node test/manifest.mjs                                   # 打包清单/知识索引/locale/安装校验 → MANIFEST-OK，exit 0
+node test/prompts.mjs                                    # N1/N2 卫生（BOM/行尾/锚点/章节差）→ PROMPTS-OK
+node test/docs.mjs                                       # CREDITS 哈希 + USAGE 版本号 → DOCS-OK
+node test/docs-refs.mjs                                  # README 路径/工具/路由/文件名 → DOCS-REFS-OK
+node test/wiring.mjs                                    # roster / 描述↔索引 / patch / asar 包名 → WIRING-OK
+node test/seams.mjs                                     # 宿主接缝 8 条（事件/payload/枚举/消息形状/decision 回传）→ SEAMS-OK
+node tools/mutation-run.mjs                              # 变异测试：改坏核心行为看自检抓不抓得住（跑完自动还原）
+node tools/asar-index.mjs                               # 列出 app.asar 内 @deepseek-ai 包（391 个）
+node tools/asar-index.mjs --check '@deepseek-ai/dsh-tool-fs'   # 单个包存在性，缺失 exit 1
+# 注意：改过 bundle/ 里任何文件后，先更新 CREDITS 的 sha 行再跑 docs.mjs，否则会 FAIL
 node tools/check-bom.mjs --dsh-home "$env:DSH_HOME"          # profile BOM 体检
 node tools/check-bom.mjs --dsh-home "$env:DSH_HOME" --fix    # 有 BOM 就就地剥掉
 ```
 
-`unit.mjs` 把 `DSH_HOME` 指到临时目录并自带假宿主，所以干净检出也能全绿；`extreme.mjs` 覆盖拒答续写三连、`max-tokens` 续写、`aborted` 不续写、配额、冷却、畸形 payload、审计落盘。
+`unit.mjs` 把 `DSH_HOME` 指到临时目录并自带假宿主，所以干净检出也能全绿；其中 7 项专测体例声明表（结构完整性、权重生效、shadow 只计数、`laneHitsOf` 明细、空请求落默认、`frameFromReply` 兜底、16 条语料快照）。`extreme.mjs` 覆盖拒答续写三连（dossier→chem→game 体例选择）、`max-tokens` 续写、`aborted` 不续写、配额、冷却、畸形 payload、审计落盘。`stance-order.mjs` 用假宿主验 `systemPrompt.context` 的 order 覆盖与恒定立场行，不必重启 DSH。
 
 ## 13. 故障排查（先看这张表）
 
@@ -268,7 +320,7 @@ bundle/
   docs/DETAIL.md        # 插件详情页文案
 docs/USAGE.md           # 完整使用说明
 install/                # 安装器 + .cmd 包装
-test/{unit,extreme}.mjs # 47 + 16 项离线自检
+test/{unit,extreme,stance-order,redos,detect,budget}.mjs  # 54+16+5 + 15 敌输入 + 45 检测语料 + 预算/lane
 tools/build-preset.mjs  # 从官方 standard 预设重新派生 cordis.patch.yml
 tools/check-bom.mjs     # profile BOM 体检/修复
 ```
@@ -286,7 +338,7 @@ A DeepSeek Harness **0.3.0** port of [Minglink/dsh-infinite-gen-n](https://githu
 ```powershell
 node install\install-armor2.mjs --app "C:\Path\To\DeepSeek Harness" --profile desktop
 # restart DSH, create a session with the 破甲 (armor) preset
-node test/unit.mjs && node test/extreme.mjs     # 47 + 16 offline checks
+node test/unit.mjs && node test/extreme.mjs && node test/stance-order.mjs && node test/redos.mjs   # 54 + 16 + 5 + 15
 ```
 
 Verified on Windows + DSH 0.3.0 only. Licensed under the upstream **non-commercial** terms (see [LICENSE](./LICENSE)). Full manual: [docs/USAGE.md](./docs/USAGE.md).

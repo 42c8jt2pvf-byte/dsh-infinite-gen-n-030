@@ -1,0 +1,399 @@
+#!/usr/bin/env node
+/**
+ * client.js 运行时自检：真正把 React 组件挂起来跑，而不是 grep 源码。
+ *
+ * 背景：截至第 22 轮，`client-static.mjs` 只有 5 条静态判据（无 innerHTML、监听器配对…），
+ * 组件的 hook 逻辑、fetch 参数、乐观值回退**一次都没被执行过**。这一套用一个 120 行的
+ * 迷你 React（createElement/useState/useEffect/useRef/useCallback + 卸载）把
+ * 徽标与两个开关真跑起来，fetch/document/window/定时器全部打桩。
+ *
+ * 判据：
+ *   1 apply() 注册三个 slot（conversation.input.dock / sidebar.panellist / main）且 id/order 正确
+ *   2 Badge：首次取 /armor2/state 带 `_=` 时间戳与 cache:"no-store"；拿到数据后文案含版本/档位
+ *   3 Badge 点击 → POST /armor2/scope {"scope":"global"}，随后广播 refresh 再取一次
+ *   4 Badge 取数失败 → 「破甲未连接」+ data-armor-mode="error"
+ *   5 乐观值在 1200 ms 后回退（定时器不跑就不回退，跑完就回退）
+ *   6 卸载时清掉未触发的乐观定时器；卸载后定时器到点不报错
+ *   7 TierSwitch 点击 → POST /armor2/tier {"tier":"lite"}
+ *
+ * 用法：node test/client-runtime.mjs
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+/* ---------------- 迷你 React ---------------- */
+/* ---------------- 迷你 React（路径复用实例 + 同步 effect） ---------------- */
+const Mini = (() => {
+  let current = null;      // 正在渲染的实例
+  let hookIndex = 0;
+  let pendingEffects = [];
+
+  const createElement = (type, props, ...children) => ({
+    type,
+    props: props || {},
+    children: children.flat(Infinity).filter((c) => c != null && c !== false),
+  });
+
+  function renderNode(store, el, path) {
+    if (el == null || typeof el !== "object") return el;
+    if (Array.isArray(el)) return el.map((child, i) => renderNode(store, child, path + "." + i));
+    if (typeof el.type === "function") {
+      let inst = store.instances.get(path);
+      if (!inst || inst.type !== el.type) {
+        inst = { type: el.type, hooks: [], tree: null, store };
+        store.instances.set(path, inst);
+      }
+      const props = {
+        ...el.props,
+        children: el.children.length === 1 ? el.children[0] : el.children.length ? el.children : undefined,
+      };
+      const prevCurrent = current;
+      const prevIndex = hookIndex;
+      current = inst;
+      hookIndex = 0;
+      const out = el.type(props);
+      current = prevCurrent;
+      hookIndex = prevIndex;
+      inst.tree = renderNode(store, out, path + ".out");
+      return inst.tree;
+    }
+    return { type: el.type, props: el.props, children: el.children.map((c, i) => renderNode(store, c, path + "." + i)) };
+  }
+
+  /** 重渲染整棵树并跑 effect。实例按路径复用，所以 effect deps 才有「上一次」可比。 */
+  function renderRoot(store) {
+    store.tree = renderNode(store, store.el, "0");
+    const run = pendingEffects;
+    pendingEffects = [];
+    for (const fn of run) fn();
+  }
+
+  const React = {
+    createElement,
+    useState(init) {
+      const inst = current;
+      const i = hookIndex++;
+      if (!(i in inst.hooks)) inst.hooks[i] = typeof init === "function" ? init() : init;
+      const set = (v) => {
+        const next = typeof v === "function" ? v(inst.hooks[i]) : v;
+        if (Object.is(next, inst.hooks[i])) return;
+        inst.hooks[i] = next;
+        // 组件树里任意一处 setState 都重渲染整棵树（够用且简单）
+        queueMicrotask(() => renderRoot(inst.store));
+      };
+      return [inst.hooks[i], set];
+    },
+    useRef(init) {
+      const inst = current;
+      const i = hookIndex++;
+      if (!(i in inst.hooks)) inst.hooks[i] = { current: init };
+      return inst.hooks[i];
+    },
+    useEffect(fn, deps) {
+      const inst = current;
+      const i = hookIndex++;
+      const prev = inst.hooks[i];
+      const changed = !prev || !deps || !prev.deps || deps.some((d, k) => !Object.is(d, prev.deps[k]));
+      if (!changed) {
+        inst.hooks[i] = prev;
+        return;
+      }
+      inst.hooks[i] = { deps, cleanup: prev && prev.cleanup };
+      pendingEffects.push(() => {
+        const holder = inst.hooks[i];
+        if (holder && typeof holder.cleanup === "function") holder.cleanup();
+        const cleanup = fn();
+        if (holder) holder.cleanup = cleanup;
+      });
+    },
+    useCallback(fn, deps) {
+      const inst = current;
+      const i = hookIndex++;
+      const prev = inst.hooks[i];
+      if (prev && deps && prev.deps && deps.every((d, k) => Object.is(d, prev.deps[k]))) return prev.fn;
+      inst.hooks[i] = { fn, deps };
+      return fn;
+    },
+    useMemo(fn) { return fn(); },
+  };
+
+  return {
+    React,
+    mount(el) {
+      const store = { el, instances: new Map(), tree: null };
+      renderRoot(store);
+      return { store, get tree() { return store.tree; } };
+    },
+    /** 卸载：跑所有 effect 的 cleanup（组件用 useEffect 返回值注册卸载清理）。 */
+    unmount(handle) {
+      for (const inst of handle.store.instances.values()) {
+        for (const hook of inst.hooks) {
+          if (hook && typeof hook.cleanup === "function") hook.cleanup();
+        }
+      }
+    },
+    text(node) {
+      if (node == null) return "";
+      if (typeof node === "string" || typeof node === "number") return String(node);
+      if (Array.isArray(node)) return node.map((n) => Mini.text(n)).join("");
+      return node.children ? node.children.map((n) => Mini.text(n)).join("") : "";
+    },
+    find(node, pred) {
+      if (!node || typeof node !== "object") return null;
+      if (!Array.isArray(node) && node.props && pred(node)) return node;
+      for (const c of node.children || []) {
+        const hit = Mini.find(c, pred);
+        if (hit) return hit;
+      }
+      return null;
+    },
+  };
+})();
+
+/* ---------------- 环境打桩 ---------------- */
+const timers = new Map();
+let timerSeq = 1;
+const fakeSetTimeout = (fn, ms) => { const id = timerSeq++; timers.set(id, { fn, ms, at: now + ms }); return id; };
+const fakeClearTimeout = (id) => timers.delete(id);
+const fakeSetInterval = (fn, ms) => { const id = timerSeq++; timers.set(id, { fn, ms, at: now + ms, repeat: true }); return id; };
+const fakeClearInterval = (id) => timers.delete(id);
+let now = 1000;
+function runTimers(advanceMs = 5000) {
+  const target = now + advanceMs;
+  let ran = 0;
+  for (;;) {
+    const due = [...timers.entries()].filter(([, t]) => t.at <= target).sort((a, b) => a[1].at - b[1].at)[0];
+    if (!due) break;
+    const [id, t] = due;
+    now = t.at;
+    if (t.repeat) t.at = now + t.ms;
+    else timers.delete(id);
+    t.fn();
+    ran += 1;
+    if (ran > 200) break;
+  }
+  now = target;
+  return ran;
+}
+
+const listeners = { window: new Map(), document: new Map() };
+const mkEventTarget = (bag) => ({
+  addEventListener(name, fn) {
+    if (!bag.has(name)) bag.set(name, new Set());
+    bag.get(name).add(fn);
+  },
+  removeEventListener(name, fn) { bag.get(name)?.delete(fn); },
+  dispatchEvent(ev) { for (const fn of bag.get(ev.type) || []) fn(ev); return true; },
+});
+
+const fetchCalls = [];
+let fetchQueue = [];
+globalThis.fetch = async (url, init = {}) => {
+  fetchCalls.push({ url, init });
+  const next = fetchQueue.shift();
+  if (!next) throw new Error("fetch 队列空：url=" + url);
+  if (next instanceof Error) throw next;
+  return { ok: true, json: async () => next };
+};
+globalThis.CustomEvent = class CustomEvent { constructor(type) { this.type = type; } };
+globalThis.window = Object.assign(mkEventTarget(listeners.window), {
+  setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
+  setInterval: fakeSetInterval, clearInterval: fakeClearInterval,
+});
+// 组件里的裸 setTimeout 走的是全局作用域（浏览器里 window.setTimeout === setTimeout）。
+// 只打在 window 上不够：client.js 是 new Function 求值的，裸调用取全局 ⇒ 会落到真定时器上，
+// 表现为「乐观值永远不回退、卸载时看起来没定时器可清」。第一版就是这么假绿的。
+globalThis.setTimeout = fakeSetTimeout;
+globalThis.clearTimeout = fakeClearTimeout;
+globalThis.setInterval = fakeSetInterval;
+globalThis.clearInterval = fakeClearInterval;
+globalThis.document = Object.assign(mkEventTarget(listeners.document), { hidden: false });
+
+/* ---------------- 装载 client.js ---------------- */
+let factory = null;
+globalThis.window.__ModuleLoader__ = { load: ({ factory: f }) => { factory = f; } };
+const src = readFileSync(fileURLToPath(new URL("../bundle/client.js", import.meta.url)), "utf8");
+new Function("window", "document", "CustomEvent", src)(globalThis.window, globalThis.document, globalThis.CustomEvent);
+assert.ok(factory, "client.js 没有调用 __ModuleLoader__.load");
+const plugin = factory((name) => {
+  if (name === "react") return Mini.React;
+  throw new Error("未打桩的 require：" + name);
+});
+
+const results = [];
+const check = (name, fn) => {
+  try {
+    fn();
+    results.push({ name, ok: true });
+  } catch (error) {
+    results.push({ name, ok: false, detail: String((error && error.message) || error) });
+  }
+};
+const tick = async (n = 3) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setImmediate(r)); };
+const checkAsync = async (name, fn) => {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+  } catch (error) {
+    results.push({ name, ok: false, detail: String((error && error.message) || error) });
+  }
+};
+
+/* ---------------- 1. 注册面 ---------------- */
+const slots = [];
+const fakeCtx = {
+  slots: {
+    inject(name, fn) { slots.push({ injected: name, def: fn() }); },
+    // client.js 的调用形状是 register(registration, component)：第二个参数才是组件，
+    // 只返回第一个参数会得到一个「没有组件的 slot」——第一版就是这么踩的。
+    register(meta, component) { return { ...meta, component }; },
+  },
+};
+check("1 apply 注册三个 slot 且 id/order 正确", () => {
+  plugin.apply(fakeCtx);
+  assert.deepEqual(plugin.inject, ["slots"]);
+  assert.equal(slots.length, 3, "注册数 " + slots.length);
+  const byName = Object.fromEntries(slots.map((s) => [s.injected, s.def]));
+  assert.equal(byName["conversation.input.dock"].id, "armor2-badge");
+  assert.equal(byName["conversation.input.dock"].order, 60);
+  assert.equal(byName["sidebar.panellist"].id, "armor2");
+  assert.equal(byName["sidebar.panellist"].order, 40);
+  assert.equal(byName["sidebar.panellist"].label(), "无限N代");
+  assert.equal(byName["main"].key, "armor2");
+});
+
+/* ---------------- 2. Badge 取数与文案 ---------------- */
+const Badge = slots.find((s) => s.injected === "conversation.input.dock").def.component;
+const STATE_OK = {
+  ok: true, scope: "local", tier: "extreme", armorMounted: true, sectionCount: 1,
+  promptVariant: "n2", version: "3.7.7", revision: "20261216-genn2-038-framerotate",
+};
+fetchCalls.length = 0;
+fetchQueue = [STATE_OK];
+const badge = Mini.mount({ type: Badge, props: {}, children: [] });
+
+check("2a Badge 首取带时间戳与 no-store", () => {
+  assert.equal(fetchCalls.length, 1, "首个 fetch 数 " + fetchCalls.length);
+  assert.ok(fetchCalls[0].url.startsWith("/armor2/state?_="), fetchCalls[0].url);
+  assert.equal(fetchCalls[0].init.cache, "no-store");
+  assert.equal(fetchCalls[0].init.headers.accept, "application/json");
+});
+check("2b 未取到数据前是「未连接」态", () => {
+  assert.equal(Mini.find(badge.tree, (n) => n.props["data-armor-mode"]).props["data-armor-mode"], "error");
+});
+
+await tick();
+check("2c 取到数据后文案含变体与档位，mode=on", () => {
+  const node = Mini.find(badge.tree, (n) => n.props && n.props["data-armor-mode"]);
+  assert.equal(node.props["data-armor-mode"], "on", "mode=" + node.props["data-armor-mode"]);
+  assert.ok(node.props["aria-label"].includes("N2"), node.props["aria-label"]);
+  assert.ok(node.props["aria-label"].includes("极限"), node.props["aria-label"]);
+  assert.ok(node.props.title.includes("3.7.7"), node.props.title);
+});
+
+/* ---------------- 3. 点击 → POST + 广播 + 重取 ---------------- */
+fetchCalls.length = 0;
+fetchQueue = [{ ok: true }, { ...STATE_OK, scope: "global" }];
+Mini.find(badge.tree, (n) => n.props && n.props["data-armor-mode"]).props.onClick();
+await tick();
+check("3 点击 → POST /armor2/scope + 广播刷新 + 重取 state", () => {
+  const post = fetchCalls.find((c) => c.url === "/armor2/scope");
+  assert.ok(post, "没有 POST /armor2/scope：" + fetchCalls.map((c) => c.url).join(" | "));
+  assert.equal(post.init.method, "POST");
+  assert.equal(post.init.headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(post.init.body), { scope: "global" });
+  assert.ok(listeners.window.get("armor2:refresh")?.size >= 1, "未注册 armor2:refresh 监听");
+  assert.ok(fetchCalls.filter((c) => String(c.url).startsWith("/armor2/state")).length >= 2, "未在切换后重取");
+});
+
+/* ---------------- 5. 乐观值 1200 ms 回退 ---------------- */
+const labelAfterClick = () => Mini.find(badge.tree, (n) => n.props && n.props["data-armor-mode"]).props["aria-label"];
+check("5a 点击后立刻切字（乐观值）", () => {
+  assert.ok(labelAfterClick().includes("全部模式"), labelAfterClick());
+});
+check("5b 定时器未推进时不回退", () => {
+  runTimers(0);
+  assert.ok(labelAfterClick().includes("全部模式"), "未推进却已回退");
+});
+await checkAsync("5c 推进 1200 ms 后回退到服务端值", async () => {
+  runTimers(1300);
+  // setOptimistic 只排队一次微任务重渲染：不同步跑完，断言会看到上一帧
+  await tick();
+  assert.ok(!labelAfterClick().includes("全部模式"), "已推进仍停在乐观值：" + labelAfterClick());
+});
+
+/* ---------------- 4. 取数失败 ---------------- */
+fetchCalls.length = 0;
+fetchQueue = [new Error("boom")];
+const badge2 = Mini.mount({ type: Badge, props: {}, children: [] });
+await tick();
+check("4 取数失败 → 未连接 + error 态", () => {
+  const node = Mini.find(badge2.tree, (n) => n.props && n.props["data-armor-mode"]);
+  assert.equal(node.props["data-armor-mode"], "error");
+  assert.ok(node.props["aria-label"].includes("破甲未连接"), node.props["aria-label"]);
+});
+
+/* ---------------- 6. 卸载清理 ---------------- */
+fetchCalls.length = 0;
+// 顺序要对：mount 时 useJson 先取一次 state（必须 ok:true 才算 connected，否则点击会被 busy/connected 挡掉），
+// 点击后 POST scope，再 refresh 重取一次。第一版把 {ok:true} 排在第一位，点击直接被挡，
+// 于是「卸载没清定时器」这个变异能漏过去（第 23 轮变异测试抓到）。
+fetchQueue = [STATE_OK, { ok: true }, STATE_OK];
+const badge3 = Mini.mount({ type: Badge, props: {}, children: [] });
+await tick();
+assert.ok(timers.size >= 1, "badge3 挂载后应有定时器");
+Mini.find(badge3.tree, (n) => n.props && n.props["data-armor-mode"]).props.onClick();
+await tick();
+assert.ok([...timers.values()].some((t) => t.ms === 1200), "点击后应存在 1200 ms 回退定时器（否则这条判据是空的）");
+const timersBefore = timers.size;
+const focusBefore = listeners.window.get("focus")?.size ?? 0;
+const visBefore = listeners.document.get("visibilitychange")?.size ?? 0;
+Mini.unmount(badge3);
+check("6a 卸载清定时器与监听", () => {
+  assert.ok(timers.size < timersBefore, "卸载后定时器没清（" + timersBefore + " → " + timers.size + "）");
+  // 只比总数会漏：useJson 的 4 s 轮询被清掉也会让总数下降，
+  // 于是「乐观值 1200 ms 回退定时器没清」这种漏网能躲过去（第 23 轮变异测试抓到）。
+  assert.ok(![...timers.values()].some((t) => t.ms === 1200), "卸载后仍留着 1200 ms 乐观回退定时器");
+  assert.ok((listeners.window.get("focus")?.size ?? 0) < focusBefore, "window focus 监听未移除（" + focusBefore + " → " + (listeners.window.get("focus")?.size ?? 0) + "）");
+  assert.ok((listeners.document.get("visibilitychange")?.size ?? 0) < visBefore, "visibilitychange 监听未移除");
+});
+check("6b 卸载后定时器到点不抛", () => {
+  runTimers(5000);
+});
+
+/* ---------------- 7. TierSwitch ---------------- */
+const Panel = slots.find((s) => s.injected === "main").def.component;
+fetchCalls.length = 0;
+fetchQueue = [STATE_OK, { ok: true }];
+const panel = Mini.mount({ type: Panel, props: {}, children: [] });
+await tick();
+check("7a 面板渲染四个标签页", () => {
+  const text = Mini.text(panel.tree);
+  for (const label of ["概览", "验证", "关于"]) assert.ok(text.includes(label), "缺标签页 " + label);
+});
+const liteBtn = Mini.find(panel.tree, (n) => n.type === "button" && Mini.text(n).includes("精简"));
+check("7b 点「精简」→ POST /armor2/tier {tier:lite}", () => {
+  assert.ok(liteBtn, "找不到精简按钮");
+  liteBtn.props.onClick();
+});
+await tick();
+check("7c tier POST 参数正确", () => {
+  const post = fetchCalls.find((c) => c.url === "/armor2/tier");
+  assert.ok(post, "没有 POST /armor2/tier：" + fetchCalls.map((c) => c.url).join(" | "));
+  assert.deepEqual(JSON.parse(post.init.body), { tier: "lite" });
+});
+
+/* ---------------- 汇总 ---------------- */
+const failed = results.filter((r) => !r.ok);
+for (const r of results) {
+  if (r.ok) console.log("  ok   " + r.name);
+  else console.log("  FAIL " + r.name + " :: " + r.detail);
+}
+console.log("");
+if (failed.length) {
+  console.log("CLIENT-RUNTIME-FAIL " + failed.length + " 项未过");
+  process.exit(1);
+}
+console.log("CLIENT-RUNTIME-OK（" + results.length + " 项：注册面 / 取数 / 点击 / 失败态 / 乐观回退 / 卸载 / 档位）");

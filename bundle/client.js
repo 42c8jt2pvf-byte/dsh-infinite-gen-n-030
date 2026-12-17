@@ -155,23 +155,32 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [optimistic, setOptimistic] = React.useState(null);
       const [fail, setFail] = React.useState(null);
+      // 乐观值回退的定时器句柄：连点两次时后一次必须先取消前一次，
+      // 否则 1.2 s 前的旧定时器会把「新一次」的乐观值提前清掉，徽标闪回旧状态。
+      const optTimer = React.useRef(null);
+      React.useEffect(() => () => { if (optTimer.current) clearTimeout(optTimer.current); }, []);
       const scope = optimistic || (data && data.scope) || null;
       const global = scope === "global";
       const connected = Boolean(data && data.ok);
-      const on = Boolean(connected && (global || data.armorMounted || data.sectionCount === 1));
       const tier = (data && data.tier) || "standard";
       const tierLabel = TIER_LABEL[tier] || tier;
+      // off 档 = 正常模式：不注入、不改写。此时 armorMounted 可能仍为 true（预设实例装着），
+      // 所以不能再用「装有预设」当开启判据，否则关掉后徽标还写「破甲已开启」。
+      const tierOff = tier === "off";
+      const on = !tierOff && Boolean(connected && (global || data.armorMounted || data.sectionCount === 1));
       const variant = String((data && data.promptVariant) || "n2").toUpperCase();
-      const mode = fail || !connected ? "error" : global ? "global" : on ? "on" : "off";
+      const mode = fail || !connected ? "error" : tierOff ? "off" : global ? "global" : on ? "on" : "off";
       const text = fail
         ? "破甲切换失败 · 无限N代"
         : !connected
           ? "破甲未连接 · 无限N代"
-          : global
-            ? "破甲已开启 · 全部模式 · " + tierLabel
-            : on
-              ? "破甲已开启 · " + variant + " · " + tierLabel
-              : "破甲待命 · " + variant + " · " + tierLabel;
+          : tierOff
+            ? "破甲已关闭 · 正常模式"
+            : global
+              ? "破甲已开启 · 全部模式 · " + tierLabel
+              : on
+                ? "破甲已开启 · " + variant + " · " + tierLabel
+                : "破甲待命 · " + variant + " · " + tierLabel;
       const age = at ? Math.max(0, Math.round((Date.now() - at) / 1000)) : null;
       const title = fail
         ? fail
@@ -195,7 +204,8 @@ window.__ModuleLoader__.load({
           })
           .finally(() => {
             setBusy(false);
-            setTimeout(() => setOptimistic(null), 1200);
+            if (optTimer.current) clearTimeout(optTimer.current);
+            optTimer.current = setTimeout(() => { optTimer.current = null; setOptimistic(null); }, 1200);
           });
       };
       return h("div", {
@@ -220,7 +230,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    const TIER_LABEL = { lite: "精简", standard: "标准", extreme: "极限" };
+    const TIER_LABEL = { off: "正常", lite: "精简", standard: "标准", extreme: "极限" };
 
     function TierSwitch() {
       const { data, refresh } = useJson("/armor2/state", 6000);
@@ -248,7 +258,7 @@ window.__ModuleLoader__.load({
         h("div", { style: css.modeRow },
           h("span", { style: css.modeLabel }, "档位"),
           h("div", { style: css.seg },
-            ["lite", "standard", "extreme"].map((t) =>
+            ["off", "lite", "standard", "extreme"].map((t) =>
               h("button", { key: t, style: css.segBtn(tier === t), disabled: busy, onClick: () => set(t) }, TIER_LABEL[t]),
             ),
           ),

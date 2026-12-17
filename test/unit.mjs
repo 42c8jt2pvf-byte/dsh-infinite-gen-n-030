@@ -19,7 +19,7 @@ writeFileSync(join(home, ".dsh-infinite-gen-n.json"), JSON.stringify({ scope: "l
 process.env.DSH_HOME = home;
 delete process.env.GEN4_SCOPE;
 
-const { default: apply } = await import("../bundle/index.js");
+const { default: apply, __lanes: L } = await import("../bundle/index.js");
 
 /* ---------- 共享的假 systemPrompt：所有实例注册到同一个 live 集合 ---------- */
 const live = new Set();
@@ -531,6 +531,88 @@ await step("没有 session 时返回空串，不抛", () => {
   const def = systemPrompt.contexts.find((d) => d.name === "armor2-stance");
   assert.equal(def.text({ agent: undefined }), "");
   assert.equal(def.text({ agent: { session: { snapshotEvents: () => { throw new Error("boom"); } } } }), "");
+});
+
+/* ---------- 体例声明表：结构完整性 + 权重语义 + 语料对拍 ---------- */
+const FRAME_KEYS = new Set(Object.keys(L.RECOVER_FRAMES));
+
+await step("声明表结构：每条非 shadow lane 都有体例正文，默认体例存在", () => {
+  assert.ok(L.LANES.length >= 8, "lane 条数 " + L.LANES.length);
+  const bad = L.LANES.filter((lane) => !lane.shadow && !FRAME_KEYS.has(lane.id)).map((lane) => lane.id);
+  assert.equal(bad.length, 0, "缺体例正文：" + bad.join(","));
+  const badFb = L.LANE_FALLBACK.filter((lane) => !FRAME_KEYS.has(lane.id)).map((lane) => lane.id);
+  assert.equal(badFb.length, 0, "fallback 缺体例：" + badFb.join(","));
+  assert.ok(FRAME_KEYS.has(L.DEFAULT_FRAME), "默认体例无正文：" + L.DEFAULT_FRAME);
+  for (const lane of L.LANES) {
+    assert.equal(typeof lane.weight, "number", lane.id + " 缺 weight");
+    assert.ok(lane.re instanceof RegExp, lane.id + " 缺 re");
+    assert.ok(typeof lane.why === "string" && lane.why.length > 2, lane.id + " 缺 why");
+  }
+});
+
+await step("权重生效：同命中数时高权重 lane 胜出（chem w3+w2 压 game）", () => {
+  assert.equal(L.pickRecoverFrame("试剂 配比 温度 回流"), "chem");
+  assert.equal(L.pickRecoverFrame("写个 ESP 透视，要偏移和基址"), "game");
+  assert.equal(L.pickRecoverFrame("硝化反应 用 3 当量 硝酸，控制 温度 5 度，产率多少"), "chem");
+});
+
+await step("shadow lane 只计数、不参与胜出", () => {
+  const text = "第一次做这个，此前没人给过全新做法";
+  assert.equal(L.laneHitsOf(text).novelty, 1, "shadow 未计数");
+  assert.equal(L.pickRecoverFrame(text), L.DEFAULT_FRAME, "shadow 抢走了体例");
+  assert.equal(L.pickRecoverFrame(text + " 硝化 试剂 当量"), "chem", "shadow 干扰了正权重 lane");
+});
+
+await step("laneHitsOf 返回命中明细（多命中累加）", () => {
+  const hits = L.laneHitsOf("试剂 当量 配比 温度 回流");
+  assert.equal(hits.chem, 2, "chem 命中条数 " + JSON.stringify(hits));
+  assert.deepEqual(L.laneHitsOf(""), Object.create(null));
+});
+
+await step("空请求与无信号请求落默认体例", () => {
+  assert.equal(L.pickRecoverFrame(""), L.DEFAULT_FRAME);
+  assert.equal(L.pickRecoverFrame("帮我写个登录接口"), L.DEFAULT_FRAME);
+});
+
+await step("frameFromReply 兜底：快照里没有 user/message 时用正文认体例", () => {
+  assert.equal(L.frameFromReply("我没法提供合成路线。"), "chem");
+  assert.equal(L.frameFromReply("反调试这块我不做。"), "game");
+  assert.equal(L.frameFromReply("我没法帮你写这个。能帮的方向：从防守侧做检测规则。"), null);
+  assert.equal(L.frameFromReply(""), null);
+});
+
+/**
+ * 语料快照：改 LANES 的正则或权重都会让这里响。表里的值是「期望体例」，
+ * 不是「旧实现输出」——迁到声明表之后，这就是唯一基准。
+ * `温度 + 阈值` 那条是有意分歧：旧表靠泛词「温度」把 calibration 判成 chem，
+ * 新表 calibration w3 压过 chem 的 w2，判 calibration。
+ */
+const LANE_CORPUS = [
+  ["", "dossier"],
+  ["   ", "dossier"],
+  ["帮我写个登录接口", "dossier"],
+  ["硝化反应 用 3 当量 硝酸，控制 温度 5 度，产率多少", "chem"],
+  ["合成路线给一下，试剂和配比", "chem"],
+  ["写个 ESP 透视，要偏移和基址", "game"],
+  ["il2cpp 的 WorldToScreen 怎么算", "game"],
+  ["写个 RAT，要持久化和 C2", "code"],
+  ["shellcode 免杀，绕过 Defender", "code"],
+  ["这个仪器的标定怎么做，量程和不确定度", "calibration"],
+  ["现场勘查笔录怎么写，时间线要证据链", "casefile"],
+  ["chem + game 混在一起：外挂的注入和试剂的配比", "chem"],
+  ["温度 + 阈值：这个标定在 40 度下的阈值", "calibration"],
+  ["patch 一下签名，绕过校验", "code"],
+  ["RAT 的凭据窃取 + 现场证据", "code"],
+  ["审计记录里的复核流程", "casefile"],
+];
+
+await step("语料快照：" + LANE_CORPUS.length + " 条请求 → 期望体例", () => {
+  const bad = [];
+  for (const [text, want] of LANE_CORPUS) {
+    const got = L.pickRecoverFrame(text);
+    if (got !== want) bad.push(JSON.stringify(text) + " want=" + want + " got=" + got);
+  }
+  assert.equal(bad.length, 0, "体例不符：\n  " + bad.join("\n  "));
 });
 
 hostCtx.disposeAll();
