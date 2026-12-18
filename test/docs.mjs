@@ -35,6 +35,18 @@ for (const line of credits.split("\n")) {
   const actual = sha(rel);
   const ok = declared === actual;
   if (!ok) problems.push("CREDITS 声明 " + rel + " 的 sha 与磁盘不符（声明 " + declared.slice(0, 12) + "… / 实际 " + actual.slice(0, 12) + "…）");
+
+  // 同一行写了字节数（`本版 86571 B` / `（40,325 B）`）也必须等于磁盘实物。
+  // v3.11.2 就出现过「sha 同步了、字节数还是旧的」——旧判据只看 sha，没红。
+  const sizeText = line.match(/本版\s*([\d,]+)\s*B/);
+  if (sizeText) {
+    const declaredSize = Number(sizeText[1].replace(/,/g, ""));
+    const actualSize = sizeOf(rel);
+    if (declaredSize !== actualSize) {
+      problems.push("CREDITS 声明 " + rel + " 的字节数 " + declaredSize + " ≠ 磁盘 " + actualSize);
+    }
+  }
+
   rows.push({ rel, ok });
 }
 
