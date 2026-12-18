@@ -36,6 +36,8 @@
 预览图由 `node tools/gen-preview.mjs` 按 `bundle/client.js` 的尺寸与配色生成（SVG，随界面一起更新），
 不是某台机器的截图。
 
+> fork 之后怎么跟上、换宿主怎么改声明：见 [docs/SYNC-FORKS.md](./docs/SYNC-FORKS.md)。
+
 ## 宿主要求：一个 DSH 版本对应一个插件版本
 
 `package.json` 声明**精确版本串**：`"engines": { "dsh": "0.3.0-rc.4" }`。
