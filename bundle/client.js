@@ -951,19 +951,10 @@ window.__ModuleLoader__.load({
           }
         };
 
-        // 宿主 locale 服务：注册命名空间字典，跟随「设置 → 常规」的语言切换。
-        // 服务缺失或字典被拒都不影响下面的 slot 注册——先保证界面在，再谈语言联动。
-        localeRuntime = (ctx && ctx.locale) || null;
-        if (localeRuntime && typeof localeRuntime.register === "function") {
-          guard("locale-register", () => {
-            const out = localeRuntime.register(NS, DICT);
-            // cordis 的 effect 回调必须返回函数或 undefined；register 的返回值不一定是函数。
-            if (typeof ctx.effect === "function") {
-              ctx.effect(() => (typeof out === "function" ? out : () => {}), "infinite-gen-n: locale dict");
-            }
-          });
-        }
-
+        // 顺序是硬要求：先注册 slot（只碰 ctx.slots，已在 inject 里声明），再碰 locale。
+        // DSH 的 ctx 是代理：读未在 dsh.client.inject 声明的服务会**直接抛错**
+        // （cannot get property "locale" without inject），不是返回 undefined。
+        // 3.11.1 把 locale 探测放在 slot 之前，就是这个错——一次抛错带走全部界面。
         guard("slot:dock", () => ctx.slots.inject("conversation.input.dock", () =>
           ctx.slots.register({ name: "conversation.input.dock", id: "armor2-badge", order: 60 }, Badge)));
         guard("slot:sidebar", () => ctx.slots.inject("sidebar.panellist", () =>
@@ -972,6 +963,23 @@ window.__ModuleLoader__.load({
           ctx.slots.register({ name: "main", key: PANEL_ID }, Panel)));
         guard("slot:view", () => ctx.slots.inject("conversation.view", () =>
           ctx.slots.register({ name: "conversation.view", id: VIEW_ID, order: 30, label: () => translate(detectLang(), "view.label") }, ConversationBar)));
+
+        // locale 是可选加成：拿到就跟随「设置 → 常规」的语言，拿不到就走 navigator。
+        // 读 ctx.locale 本身也可能抛（未声明注入时），所以整段进 guard。
+        localeRuntime = null;
+        guard("locale-ctx", () => {
+          const svc = ctx.locale;
+          if (svc && typeof svc.register === "function") localeRuntime = svc;
+        });
+        if (localeRuntime) {
+          guard("locale-register", () => {
+            const out = localeRuntime.register(NS, DICT);
+            // cordis 的 effect 回调必须返回函数或 undefined；register 的返回值不一定是函数。
+            if (typeof ctx.effect === "function") {
+              ctx.effect(() => (typeof out === "function" ? out : () => {}), "infinite-gen-n: locale dict");
+            }
+          });
+        }
       },
     };
   },

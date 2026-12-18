@@ -15,9 +15,9 @@
 | `bundle/prompts/N1.md` | **逐字节相同**（上游 N1 破甲提示词，139,049 B，未改动） | `2c98f11cae040eee8d2471dcb030fedfefa6113465b36755375e67381fc4e713` |
 | `bundle/prompts/N2.md` | 随本移植版提供（188,053 B，CRLF 原样保留；与上游同一份提示词，但**未做逐字节比对**，不作相同声明） | `674f9df7ce75d17e8ecc09ca121277cb84b9f7a9fba1b69a70e621e2c16f3669` |
 | `bundle/normalize.js` | 已修改（正则回溯修复、未成年虚构路由、判定归一 squash；见 CHANGELOG v3.7.1 / v3.7.3 / v3.8.0；本版 38111 B） | `96b543418b14d36c4932736cb61d493517cd18b744429023d65b7faa0e9aa715` |
-| `bundle/index.js` | 重写（上游 68,618 B → 本版 86574 B） | `3c61a568c162c062e584da86aa3ce6e1badf71db1efee820361621978d53e92e` |
+| `bundle/index.js` | 重写（上游 68,618 B → 本版 86575 B） | `701b6466ffad95283e449d25f3898c89e3bac0437d4277c07bba3e24a5e79479` |
 | `bundle/armor-rules.js` | 本移植版新增（词表与 lane 规则；第 30-31 轮按 garak 对照与误报回归重分） | `25fa03564336f49e0640e5ce7933888d724487c15e7537194b4c25f31fcc9bc2` |
-| `bundle/client.js` | 重写（乐观值定时器清理 + 正常模式徽标 + 档位四档；v3.10.0 起四页工作台 + 会话内常驻条 + 健康摘要 + 审计页） | `2273470276405272a367858c63c7e9d6514919f6c89420081d40e34933797387` |
+| `bundle/client.js` | 重写（乐观值定时器清理 + 正常模式徽标 + 档位四档；v3.10.0 起四页工作台 + 会话内常驻条 + 健康摘要 + 审计页） | `3aa5c2bd59f08e4e3a53978d60f858e3f6fcd543bd36dfe7d70075e5dad75e37` |
 | `bundle/cordis.patch.yml` | 由官方 `standard.patch.yml` 派生（`tools/build-preset.mjs`，7,756 B） | `415739a482581ff07a1fa4492b146d5ce3511b830199da6cccdbccdae049a5f4` |
 | `install/`、`test/`、`tools/` | 本移植版新增 | — |
 

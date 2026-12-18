@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-infinite-gen-n",
-  "version": "3.11.1",
-  "revision": "20261218-genn2-056-client-isolation",
-  "releasedAt": "2026-12-18T09:11:59.313Z",
+  "version": "3.11.2",
+  "revision": "20261218-genn2-057-locale-inject-order",
+  "releasedAt": "2026-12-18T09:28:36.673Z",
   "engines": {
     "dsh": "*"
   },
@@ -19,12 +19,12 @@
   },
   "bundleFiles": {
     "index.js": {
-      "bytes": 86572,
-      "sha256": "3c61a568c162c062e584da86aa3ce6e1badf71db1efee820361621978d53e92e"
+      "bytes": 86575,
+      "sha256": "701b6466ffad95283e449d25f3898c89e3bac0437d4277c07bba3e24a5e79479"
     },
     "client.js": {
-      "bytes": 48616,
-      "sha256": "2273470276405272a367858c63c7e9d6514919f6c89420081d40e34933797387"
+      "bytes": 49099,
+      "sha256": "3aa5c2bd59f08e4e3a53978d60f858e3f6fcd543bd36dfe7d70075e5dad75e37"
     },
     "armor-rules.js": {
       "bytes": 9421,
@@ -36,15 +36,15 @@
     },
     "package.json": {
       "bytes": 1232,
-      "sha256": "ae3097c3dc17756f07f0ebd8cddcd2f75bd1073f0f502031f01d1ac9de1d1faf"
+      "sha256": "6e6988316d61a85000a61fb6434fd48397543a4b70311efce83262489323731f"
     }
   },
   "tarball": {
-    "filename": "local-dsh-infinite-gen-n-3.11.1.tgz",
-    "bytes": 221913,
-    "sha256": "e1788093e968967a502e7c2440a956f99dfc31e12c2ad9e3eefb874a358e73c7",
-    "shasum1": "edaea7f2c50b30a8f989b4b3384fb60fefc20153",
-    "integrity": "sha512-enN/rDRYqJ3IcmJUMqyATi37Mj0AgOFKNMHQ1FjXa63uNHJE6C2mlF9stE6CA4qrN2HXT0x1kd5LUpXctIWCyg==",
+    "filename": "local-dsh-infinite-gen-n-3.11.2.tgz",
+    "bytes": 222118,
+    "sha256": "39f05b2d59ac06409c51b6b377fb1c068a322be04bee8040824848a10e4c6e97",
+    "shasum1": "42cbb81aa1c5b2cfeb43ec2254d983b968e29ae6",
+    "integrity": "sha512-nCm1MjTEIJSmIuFYNdV3MqALp029LhRQZp82UAbpmaYeLp5DYUNK+ToEWZoNsboOfuk+u6fCoY/MDhRXe5RmLQ==",
     "files": [
       {
         "path": "armor-rules.js",
@@ -52,7 +52,7 @@
       },
       {
         "path": "client.js",
-        "bytes": 48616
+        "bytes": 49099
       },
       {
         "path": "cordis.patch.yml",
@@ -68,7 +68,7 @@
       },
       {
         "path": "index.js",
-        "bytes": 86572
+        "bytes": 86575
       },
       {
         "path": "knowledge/api-testing.md",

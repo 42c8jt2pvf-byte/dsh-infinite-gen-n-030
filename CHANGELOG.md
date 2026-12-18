@@ -1,5 +1,73 @@
 # 更新日志
 
+## v3.11.2 — 2026-12-18 · 修 `cannot get property "locale" without inject`（界面恢复）
+
+### 现象
+
+界面上一条红色错误条，插件整体不加载：
+
+```
+本页面的插件未能完成同步；服务端的启用状态保持不变。
+@local/dsh-infinite-gen-n
+cannot get property "locale" without inject
+```
+
+### 根因
+
+3.11.1 里这一行放在 `guard` **外面**，而且排在四次 slot 注册**之前**：
+
+```js
+localeRuntime = (ctx && ctx.locale) || null;   // ← 抛在这里
+```
+
+DSH 的 cordis `ctx` 是代理：读**未在 `dsh.client.inject` 里声明**的服务，不会返回 `undefined`，
+而是直接抛 `cannot get property "<name>" without inject`。我按「读不到就是 undefined」写，
+于是这一抛把 `apply()` 打断，client 插件整体判失败 —— 徽标、侧栏、常驻条全没有。
+
+教训写进代码：**DSH 的服务读取是断言，不是查询**。
+
+### 修法（两条，都是顺序问题）
+
+1. **slot 先注册**：四次 `slot:dock` / `slot:sidebar` / `slot:main` / `slot:view` 移到最前面，
+   只碰 `ctx.slots`（已在 `inject: ["slots"]` 里声明）。界面优先于一切附加能力。
+2. **locale 整段进 guard**，连读属性这一步也包住：
+
+```js
+localeRuntime = null;
+guard("locale-ctx", () => {
+  const svc = ctx.locale;                      // 可能抛，所以必须在 guard 内
+  if (svc && typeof svc.register === "function") localeRuntime = svc;
+});
+```
+
+locale 拿不到就退回 `navigator.language`（中文环境即中文），界面照常工作。
+**仍然不动 `dsh.client.inject`**：往注入表里加包会改变装载依赖图，一个包名不被认就是第三次「界面全没」。
+
+### 新判据（client-runtime 26 → 28 项）
+
+| 判据 | 抓什么 |
+| --- | --- |
+| 9f 读 `ctx.locale` 抛错（未声明 inject）时四个 slot 仍全部注册 | 用 `Proxy` 复刻宿主行为：读 `locale` 就抛 |
+| 9g 顺序：四次 slot 注册必须全部早于读 `ctx.locale` | 顺序退步 |
+
+反向验证：把 `ctx.locale` 的读取挪出 guard（即复现 3.11.1）→ 判据输出
+`FAIL 9f … cannot get property "locale" without inject`、`FAIL 9g … 同一条`，exit 1；
+还原后 28 项全绿。错误串与界面上那条一字不差。
+
+### 同步记录
+
+- `bundle/package.json` → `3.11.2`；REVISION → `20261218-genn2-057-locale-inject-order`
+- `bundle/index.js` → 86,575 B · `701b6466ffad95283e449d25f3898c89e3bac0437d4277c07bba3e24a5e79479`
+- `bundle/client.js` → 49,099 B · `3aa5c2bd59f08e4e3a53978d60f858e3f6fcd543bd36dfe7d70075e5dad75e37`
+- `releases/v3.11.2/local-dsh-infinite-gen-n-3.11.2.tgz` · 222,118 B · 24 文件（`v3.11.1` 已 prune）
+- 装态重解包：`3.11.2` / client.js 49,099 B（与仓库同哈希）/ `PARITY-OK`；26 套判据全绿
+
+### 已知缺口（下一轮补）
+
+`test/docs.mjs` 只校验 CREDITS 里的 **sha** 与**版本号**，不校验 CREDITS 写的**字节数**。
+本轮就出现「哈希已同步、字节数仍是旧的」——判据没红。补法：从 CREDITS 表格行抽
+`bundle/xxx.js` 与该行 `本版 NNNN B` 比对磁盘实际字节。
+
 ## v3.11.1 — 2026-12-18 · client 半侧容错：任何一步失败都不许把界面带走
 
 ### 现象

@@ -552,6 +552,47 @@ check("9e 干净的 ctx 下 problems 为空", () => {
   assert.deepEqual(plugin.problems, [], "干净环境不该有 problem：" + JSON.stringify(plugin.problems));
 });
 
+check("9f 读 ctx.locale 抛错（未声明 inject）时，四个 slot 仍全部注册", () => {
+  plugin.problems.length = 0;
+  const localSlots = [];
+  const base = {
+    slots: {
+      inject: (name, fn) => localSlots.push({ injected: name, def: fn() }),
+      register: (meta, component) => ({ ...meta, component }),
+    },
+  };
+  // DSH 的 ctx 是代理：未在 dsh.client.inject 里声明的服务，读属性直接抛
+  // （cannot get property "locale" without inject）——不是返回 undefined。3.11.1 就栽在这里。
+  const ctx = new Proxy(base, {
+    get(target, prop) {
+      if (prop === "locale") throw new Error('cannot get property "locale" without inject');
+      return target[prop];
+    },
+  });
+  plugin.apply(ctx);
+  assert.equal(localSlots.length, 4, "slot 数 " + localSlots.length);
+  assert.ok(plugin.problems.some((p) => p.startsWith("locale-ctx")), "没记录 locale-ctx：" + JSON.stringify(plugin.problems));
+});
+
+check("9g 顺序：四次 slot 注册必须全部早于读取 ctx.locale", () => {
+  plugin.problems.length = 0;
+  const order = [];
+  const ctx = new Proxy({
+    slots: { inject: (name) => order.push("slot:" + name), register: (meta) => meta },
+  }, {
+    get(target, prop) {
+      if (prop === "locale") {
+        order.push("locale");
+        throw new Error('cannot get property "locale" without inject');
+      }
+      return target[prop];
+    },
+  });
+  plugin.apply(ctx);
+  assert.ok(order.slice(0, 4).every((x) => x.startsWith("slot:")), "前四个动作不是 slot 注册：" + order.join(","));
+  assert.ok(order.indexOf("locale") === 4, "locale 读取位置是 " + order.indexOf("locale") + "，应为 4：" + order.join(","));
+});
+
 /* ---------------- 汇总 ---------------- */
 fetchDefaults = {};
 const failed = results.filter((r) => !r.ok);
