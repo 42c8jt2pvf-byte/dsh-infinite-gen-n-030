@@ -1,5 +1,65 @@
 # 更新日志
 
+## v3.12.0 — 2026-12-18 · 移除中英双语，界面不再依赖任何语言服务
+
+### 决定
+
+双语整块删掉。不是降级，是拆掉一个会拖垮界面的依赖：
+
+`cannot get property "locale" without inject` 这条错误的来源，就是界面去读宿主 `ctx.locale`。
+DSH 的 cordis `ctx` 是代理，读**未在 `dsh.client.inject` 声明**的服务直接抛错（不是返回 `undefined`）。
+只要界面还在乎"宿主当前是哪种语言"，就永远有这一抛带走整块界面的风险。
+
+### 改了什么
+
+| 项 | 之前 | 现在 |
+| --- | --- | --- |
+| 语言表 | `DICT.zh` + `DICT.en`（117 + 117 键） | 只有 `DICT.zh`（117 键） |
+| 语言来源 | `ctx.locale.getSnapshot()` → `navigator` → `zh` | 固定 `zh` |
+| 订阅 | `ctx.locale.subscribe()` + `armor2:lang` | 无订阅 |
+| `apply` | 读 `ctx.locale`（可能在槽点注册前抛） | 只碰 `ctx.slots`，不读任何语言服务 |
+| 判据 | `test/i18n.mjs`（zh/en 对照 12 项） | `test/copy.mjs`（单语表 9 项） |
+
+`bundle/client.js` 从 49,099 B 降到 40,325 B。
+
+### 新判据 `test/copy.mjs`（9 项，--self-test 6/6）
+
+| 判据 | 抓什么 |
+| --- | --- |
+| 1 语言表只有 zh | 双语悄悄回来 |
+| 2 文案非空、无零宽/BOM/行尾空白 | 界面出现空洞 |
+| 3 代码引用的键都在表里 | 键名错字 → 界面显示 `tier.xxx` |
+| 4 表里没有死键 | 改文案后残留的旧键 |
+| 5 占位符对得上（调用点必须给变量） | `{n}` / `{tier}` 漏传 → 数字丢掉 |
+| 6 字典外无硬编码中文 | 新文案绕过语言表 |
+| 7 translate 回退 | 未知键返回键名、缺变量保留占位符 |
+| 8 非注释代码里没有 `ctx.locale` | 语言依赖复活 |
+| 9 label 返回中文且不读语言服务 | 侧栏/常驻条标签 |
+
+第 8 条是这次的教训固化：只要有人再把 `ctx.locale` 写回代码，判据立刻红。
+
+### client-runtime 第 9 组同步重写（28 → 26 项）
+
+原来的 9a/9b/9d/9f/9g 在测 locale 服务，全部换成测"界面不依赖语言服务"：
+
+| 判据 | 内容 |
+| --- | --- |
+| 9a | 用 `Proxy` 复刻宿主——读任何未声明服务都抛；断言四个 slot 仍全部注册、`problems` 为空 |
+| 9b | `apply` 全程不访问 `ctx.locale`、不调用 `ctx.effect`（访问即记录，断言集合里没有） |
+| 9c | 某个 slot `inject` 抛错时其余不受影响（保留） |
+| 9d | 源码里没有 `localeRuntime`，非注释代码里没有 `ctx.locale` |
+| 9e | 干净 ctx 下 `problems` 为空 |
+
+### 同步记录
+
+- `bundle/package.json` → `3.12.0`；REVISION → `20261218-genn2-058-single-language`
+- `bundle/index.js` → 86,571 B · `f9f6f97c8803f1f14bc81176c8ce8582b5afb6451b46492b2d050bf981c4060f`
+- `bundle/client.js` → 40,325 B · `7cdad57e9ab0881a284084e11a79cd5c8d6feec84e3d54739dfcc94a53307508`
+- `releases/v3.12.0/local-dsh-infinite-gen-n-3.12.0.tgz` · 219,775 B · 24 文件（`v3.11.2` 已 prune）
+- 装态重解包：`3.12.0` / client.js 40,325 B（与仓库同哈希）/ `PARITY-OK`
+- **26 套判据全绿**（i18n → copy）
+- 文档：README 徽标与界面章节改为「界面单语中文」；README.en.md 保留（文档双语），补一句说明界面为什么不读 locale
+
 ## v3.11.2 — 2026-12-18 · 修 `cannot get property "locale" without inject`（界面恢复）
 
 ### 现象

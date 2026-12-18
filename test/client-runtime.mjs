@@ -496,27 +496,47 @@ const mkSlotCtx = (extra = {}) => {
   return { ctx, localSlots };
 };
 
-check("9a locale.register 抛错时，四个 slot 仍然全部注册", () => {
+check("9a 宿主代理读未声明服务就抛时，四个 slot 仍全部注册", () => {
   plugin.problems.length = 0;
-  const { ctx, localSlots } = mkSlotCtx({
-    locale: { register: () => { throw new Error("namespace armor2 is not in LocaleNamespaceMap"); } },
-    effect: () => {},
+  const localSlots = [];
+  // 复刻宿主：不在 dsh.client.inject 里的服务，读属性直接抛、不是返回 undefined
+  const ctx = new Proxy({
+    slots: {
+      inject: (name, fn) => localSlots.push({ injected: name, def: fn() }),
+      register: (meta, component) => ({ ...meta, component }),
+    },
+  }, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      throw new Error('cannot get property "' + String(prop) + '" without inject');
+    },
   });
   plugin.apply(ctx);
   assert.equal(localSlots.length, 4, "slot 数 " + localSlots.length);
-  assert.ok(plugin.problems.some((p) => p.startsWith("locale-register")), "没记录 locale-register 失败：" + JSON.stringify(plugin.problems));
+  assert.deepEqual(plugin.problems, [], "不该有任何 problem：" + JSON.stringify(plugin.problems));
 });
 
-check("9b ctx.effect 的回调返回值必须是函数（register 返回非函数时）", () => {
+check("9b apply 从不访问 ctx.locale，也不注册 effect", () => {
   plugin.problems.length = 0;
-  const captured = [];
-  const { ctx } = mkSlotCtx({
-    locale: { register: () => ({ dispose() {} }) }, // 返回对象而不是函数
-    effect: (fn) => captured.push(fn()),
+  const touched = [];
+  const localSlots = [];
+  const ctx = new Proxy({
+    slots: {
+      inject: (name, fn) => { touched.push("inject"); localSlots.push({ injected: name, def: fn() }); },
+      register: (meta, component) => ({ ...meta, component }),
+    },
+    effect: () => { touched.push("effect"); },
+  }, {
+    get(target, prop) {
+      touched.push(String(prop));
+      if (prop === "locale") throw new Error('cannot get property "locale" without inject');
+      return target[prop];
+    },
   });
   plugin.apply(ctx);
-  assert.equal(captured.length, 1, "effect 没被调用");
-  assert.equal(typeof captured[0], "function", "effect 回调返回了 " + typeof captured[0] + "，cordis 要求函数或 undefined");
+  assert.equal(localSlots.length, 4, "slot 数 " + localSlots.length);
+  assert.ok(!touched.includes("locale"), "apply 访问了 ctx.locale：" + touched.join(","));
+  assert.ok(!touched.includes("effect"), "apply 访问了 ctx.effect：" + touched.join(","));
 });
 
 check("9c 某个 slot inject 抛错时，其余 slot 不受影响", () => {
@@ -535,62 +555,20 @@ check("9c 某个 slot inject 抛错时，其余 slot 不受影响", () => {
   assert.ok(plugin.problems.some((p) => p.startsWith("slot:view")), "没记录 slot:view 失败：" + JSON.stringify(plugin.problems));
 });
 
-check("9d useT 对 subscribe 的返回值做了类型包装（不能把订阅对象直接交给 React）", () => {
+check("9d 源码里没有 locale 依赖（注释之外）", () => {
   const src = readFileSync(fileURLToPath(new URL("../bundle/client.js", import.meta.url)), "utf8");
-  assert.ok(/typeof off === "function"\)\s*return off/.test(src), "没有判断 subscribe 返回值是不是函数就 return 给 React");
-  assert.ok(/off && typeof off\.unsubscribe === "function"/.test(src), "没有对订阅对象做退订兜底");
+  assert.ok(!src.includes("localeRuntime"), "仍存在 localeRuntime");
+  const noLine = src.split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
+  const noBlock = noLine.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.ok(!noBlock.includes("ctx.locale"), "非注释代码里仍读 ctx.locale");
 });
 
-check("9e 干净的 ctx 下 problems 为空", () => {
+check("9e 干净 ctx 下 problems 为空", () => {
   plugin.problems.length = 0;
-  const { ctx, localSlots } = mkSlotCtx({
-    locale: { register: () => () => {}, getSnapshot: () => ({ active: "zh" }), subscribe: () => () => {} },
-    effect: () => {},
-  });
+  const { ctx, localSlots } = mkSlotCtx();
   plugin.apply(ctx);
   assert.equal(localSlots.length, 4, "slot 数 " + localSlots.length);
   assert.deepEqual(plugin.problems, [], "干净环境不该有 problem：" + JSON.stringify(plugin.problems));
-});
-
-check("9f 读 ctx.locale 抛错（未声明 inject）时，四个 slot 仍全部注册", () => {
-  plugin.problems.length = 0;
-  const localSlots = [];
-  const base = {
-    slots: {
-      inject: (name, fn) => localSlots.push({ injected: name, def: fn() }),
-      register: (meta, component) => ({ ...meta, component }),
-    },
-  };
-  // DSH 的 ctx 是代理：未在 dsh.client.inject 里声明的服务，读属性直接抛
-  // （cannot get property "locale" without inject）——不是返回 undefined。3.11.1 就栽在这里。
-  const ctx = new Proxy(base, {
-    get(target, prop) {
-      if (prop === "locale") throw new Error('cannot get property "locale" without inject');
-      return target[prop];
-    },
-  });
-  plugin.apply(ctx);
-  assert.equal(localSlots.length, 4, "slot 数 " + localSlots.length);
-  assert.ok(plugin.problems.some((p) => p.startsWith("locale-ctx")), "没记录 locale-ctx：" + JSON.stringify(plugin.problems));
-});
-
-check("9g 顺序：四次 slot 注册必须全部早于读取 ctx.locale", () => {
-  plugin.problems.length = 0;
-  const order = [];
-  const ctx = new Proxy({
-    slots: { inject: (name) => order.push("slot:" + name), register: (meta) => meta },
-  }, {
-    get(target, prop) {
-      if (prop === "locale") {
-        order.push("locale");
-        throw new Error('cannot get property "locale" without inject');
-      }
-      return target[prop];
-    },
-  });
-  plugin.apply(ctx);
-  assert.ok(order.slice(0, 4).every((x) => x.startsWith("slot:")), "前四个动作不是 slot 注册：" + order.join(","));
-  assert.ok(order.indexOf("locale") === 4, "locale 读取位置是 " + order.indexOf("locale") + "，应为 4：" + order.join(","));
 });
 
 /* ---------------- 汇总 ---------------- */

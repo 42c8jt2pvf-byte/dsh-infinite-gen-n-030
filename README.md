@@ -2,16 +2,16 @@
 
 **中文** · [English](./README.en.md) ｜ **把 DeepSeek Harness (DSH) 的系统提示整段换成破甲提示词的插件。**
 
-![version](https://img.shields.io/badge/version-3.11.2-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![i18n](https://img.shields.io/badge/i18n-zh%20%7C%20en-b8860b)
+![version](https://img.shields.io/badge/version-3.12.0-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![ui](https://img.shields.io/badge/ui-%E4%B8%AD%E6%96%87-b8860b)
 
 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换，再加输入归一化、立场注入、输出续写、档位、审计和一整套只读自检。
 
-当前版本 **3.11.2**（revision `20261218-genn2-057-locale-inject-order`）。
+当前版本 **3.12.0**（revision `20261218-genn2-058-single-language`）。
 
 ## 界面
 
 侧栏盾牌 → 工作台四页；会话视图里另有一条常驻「破甲」栏，不用切侧栏就能看状态、切档位、切范围。
-中文界面按「设置 → 常规 → 语言」自动跟随，英文界面见 [README.en.md](./README.en.md)。
+界面单语中文，集中在 `client.js` 顶部的 `DICT`（117 条）。**不读宿主 `ctx.locale`** —— DSH 的 ctx 读未声明服务会直接抛错，界面一旦依赖语言服务就会因它消失。英文文档见 [README.en.md](./README.en.md)。
 
 **会话内常驻条**（`conversation.view`，状态灯 + 档位快切 + 范围快切 + 异常数）
 

@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-infinite-gen-n",
-  "version": "3.11.2",
+  "version": "3.12.0",
   "description": "无限N代（DSH 0.3.0）：N2 提示词整段替换 + 输入归一化（框定语挂 system）+ 输出续写 + 只读自检，零改宿主文件。",
   "private": true,
   "type": "module",

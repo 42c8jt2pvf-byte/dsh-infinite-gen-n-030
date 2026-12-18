@@ -5,8 +5,9 @@
  *  2. sidebar.panellist + main：工作台四页（概览 / 验证 / 审计 / 关于）。
  *  3. conversation.view：会话内常驻「破甲」条，不用切侧栏就能看状态与切档。
  *
- * 中英文：所有文案走本文件顶部的 DICT，通过宿主 ctx.locale 注册命名空间 `armor2`，
- * 跟随「设置 → 常规」里的语言切换实时生效（宿主没有 locale 服务时用 navigator 兜底）。
+ * 文案：单语中文，集中在文件顶部的 DICT。不读宿主 ctx.locale、不订阅任何语言事件——
+ * DSH 的 ctx 读未声明服务会直接抛（cannot get property "locale" without inject），
+ * 界面不依赖外部语言状态，就不会因为语言服务出问题而整体消失。
  * 只读 + 两个写动作（切档、切范围）：数据来自 /armor2/state|verify|audit。
  */
 window.__ModuleLoader__.load({
@@ -151,156 +152,15 @@ window.__ModuleLoader__.load({
         "about.ch.messages": "结构性不可用——DSH 的系统提示不在 messages 里",
         "about.p3": "旧版（0.2.2）的宿主清洗补丁层已废弃：0.3.0 的 complete section 语义等价且无侵入。",
       },
-      en: {
-        "badge.on_local": "Armor on · {variant} · {tier}",
-        "badge.on_global": "Armor on · all chats · {tier}",
-        "badge.pending_local": "Armor idle · {variant} · {tier}",
-        "badge.off": "Armor off · normal mode",
-        "badge.disconnected": "Armor not connected · Infinite Gen-N",
-        "badge.failed": "Armor switch failed · Infinite Gen-N",
-        "badge.title": "Infinite Gen-N {version} · {revision} · prompt {variant} · tier {tier} · {age} · click to switch to \"{target}\"",
-        "badge.title_wait": "waiting for /armor2/state{err}",
-        "badge.age.never": "not synced yet",
-        "badge.age.sec": "synced {n}s ago",
-        "badge.target.global": "all chats",
-        "badge.target.local": "armor preset only",
-        "badge.err": "switch failed: {e}",
-
-        "tier.off": "Off",
-        "tier.lite": "Lite",
-        "tier.standard": "Standard",
-        "tier.extreme": "Extreme",
-        "tier.label": "Tier",
-        "tier.hint": "Tier drives input normalization, continuation budget and approval passthrough.",
-
-        "mode.label": "Scope",
-        "mode.local": "Armor preset only",
-        "mode.global": "All chats",
-        "mode.busy": "switching…",
-        "mode.hint.global": "All chats: every preset in this profile injects the current prompt (complete section mounted at host scope).",
-        "mode.hint.local": "Armor preset only: sessions using the armor preset get the current prompt; others stay untouched.",
-        "mode.hint.caveat": "Switching only affects future system assembly: open sessions keep the old system message until you start a new session or compaction runs.",
-
-        "panel.title": "Infinite Gen-N",
-        "panel.sub": "DSH 0.3.0 · armor workbench",
-        "panel.tab.overview": "Overview",
-        "panel.tab.verify": "Verify",
-        "panel.tab.audit": "Audit",
-        "panel.tab.about": "About",
-        "sidebar.label": "Infinite Gen-N",
-        "view.label": "Armor",
-
-        "view.head_off": "Armor off",
-        "view.head_error": "Armor not connected",
-        "view.head": "Armor · {tier} · {scope}",
-        "view.to_global": "Switch to all chats",
-        "view.to_local": "Switch to armor only",
-        "view.bad": "{n} failing",
-        "view.clean": "Self-check clean",
-        "view.loading": "Loading self-check",
-
-        "health.all_pass": "all passing",
-        "health.bad": "{n} failing",
-        "health.unknown": "—",
-        "health.pass_n": "passing {n}",
-        "health.info_n": "info {n}",
-        "health.total_n": "{n} total",
-        "health.clean": "no failing checks",
-
-        "group.identity": "Identity",
-        "group.channel": "Injection channel",
-        "group.service": "Service seams",
-        "group.behavior": "Behavior",
-
-        "card.version": "Version",
-        "card.revision": "Revision",
-        "card.prompt": "Prompt {v}",
-        "card.prompt_sha": "Prompt SHA-256",
-        "card.scope": "Scope",
-        "card.section": "Active section",
-        "card.stance": "Stance channel",
-        "card.frame": "Frame carrier",
-        "card.normalize_listener": "Normalize listener",
-        "card.preset": "Preset mount",
-        "card.command": "/armor command",
-        "card.error": "Mount error",
-        "card.tier": "Tier",
-        "card.normalize": "Input normalization",
-        "card.reanchor": "Re-anchor",
-        "card.recover": "Output continuation",
-        "card.uptime": "Uptime",
-
-        "val.scope.global": "All chats",
-        "val.scope.local": "Armor preset only",
-        "val.section.global": "host :global",
-        "val.section.preset": "preset :preset",
-        "val.section.none": "none (needs a session on the armor preset)",
-        "val.section.multi": "anomaly: {n} mounted at once",
-        "val.stance.ok": "registered · injected {n} times",
-        "val.stance.missing": "not registered (systemPrompt.context unavailable)",
-        "val.frame": "systemPrompt.context · {n} rounds carried",
-        "val.mounted": "attached",
-        "val.missing": "missing",
-        "val.preset.ok": "mounted (preset instance)",
-        "val.preset.none": "not mounted (this session is not the armor preset)",
-        "val.cmd.ok": "registered",
-        "val.cmd.wait": "waiting for commands service",
-        "val.none": "none",
-        "val.normalize.on": "on · {n} rewrites",
-        "val.off": "off",
-        "val.reanchor.on": "on · every {n} steps",
-        "val.recover.on": "on · up to {n} times",
-        "val.minutes": "{n} min",
-
-        "verify.recheck": "Re-check",
-        "verify.ago": "{n}s ago",
-        "verify.hint.bad": "Red rows are the degraded points: read the detail text, fix it, then hit Re-check.",
-        "verify.hint.ok": "These checks are read-only; an armor-section ✗ means no session has the armor preset selected yet.",
-        "verify.group.prompt": "Prompt",
-        "verify.group.channel": "Injection channel",
-        "verify.group.service": "Service seams",
-        "verify.group.behavior": "Behavior",
-        "verify.group.other": "Other",
-
-        "audit.count": "last {n}",
-        "audit.refresh": "Refresh",
-        "audit.nofile": "(today's audit file not created yet)",
-        "audit.empty": "No audit records yet: nothing is written while tier is off or audit is disabled.",
-        "audit.hint": "One file per day, 512 KB × 3 rotations, 7-day retention. A skip record means a channel was bypassed; its reason field is the criterion.",
-
-        "err.state": "failed to read /armor2/state: {e}",
-        "err.verify": "failed to read /armor2/verify: {e}",
-        "err.audit": "failed to read /armor2/audit: {e}",
-        "loading": "Loading…",
-
-        "about.p1": "Infinite Gen-N is the armor plugin rewritten for DSH 0.3.0: the prompt (N2 by default, ARMOR2_VARIANT=n1 to fall back) replaces the entire system prompt through a native complete section. No host file is modified, so DSH upgrades cannot break it.",
-        "about.p2": "Pieces: prompt (full replacement) · input normalization (pre-step rewrite of the model-facing copy) · stance line (systemPrompt.context) · optional re-anchor · read-only self-check routes and the armor_verify tool.",
-        "about.channels": "Four injection channels and how each one fails",
-        "about.ch.section": "replaces the system prompt; when unavailable, state.armorError says why",
-        "about.ch.context": "stance line + frame text; when unavailable, the stance-context check turns red",
-        "about.ch.prestep": "input normalization; only the model-facing copy changes, the stored message does not",
-        "about.ch.messages": "structurally unavailable — DSH system prompts do not live in messages",
-        "about.p3": "The 0.2.2 host-scrubbing patch layer is gone: 0.3.0 complete sections are semantically equivalent without touching the host.",
-      },
     };
 
-    /** 取语言：宿主 locale 服务优先，其次是 navigator，最后 zh。 */
+    /**
+     * 界面语言固定中文。早先跟宿主 ctx.locale 联动，代价是读那个服务本身会抛
+     * （cannot get property "locale" without inject），一次抛错带走整块界面。
+     * 界面不依赖任何外部语言状态，就不会因为语言服务出问题而消失。
+     */
     function detectLang() {
-      try {
-        if (localeRuntime && typeof localeRuntime.getSnapshot === "function") {
-          const snap = localeRuntime.getSnapshot();
-          const id = snap && (snap.locale || snap.current || snap.active);
-          if (id) return String(id).toLowerCase().startsWith("zh") ? "zh" : "en";
-        }
-      } catch {
-        /* 快照拿不到就走浏览器 */
-      }
-      try {
-        const nav = (typeof navigator !== "undefined" && (navigator.language || (navigator.languages || [])[0])) || "";
-        return String(nav).toLowerCase().startsWith("zh") ? "zh" : "en";
-      } catch {
-        return "zh";
-      }
+      return "zh";
     }
 
     /**
@@ -316,34 +176,12 @@ window.__ModuleLoader__.load({
       return text.replace(/\{(\w+)\}/g, (whole, name) => (vars[name] === undefined ? whole : String(vars[name])));
     }
 
-    let localeRuntime = null;
-
-    /** 组件里取 t：语言变了要重渲染，所以订阅 locale/change 而不是只在渲染时读一次。 */
+    /**
+     * 取文案：固定中文，不订阅任何东西。translate 保留回退（缺键返回键名），
+     * 但界面不再随任何外部状态切换语言。
+     */
     function useT() {
-      const [lang, setLang] = React.useState(detectLang);
-      React.useEffect(() => {
-        if (!localeRuntime || typeof localeRuntime.subscribe !== "function") return undefined;
-        const sync = () => setLang(detectLang());
-        sync();
-        let off = null;
-        try {
-          off = localeRuntime.subscribe(sync);
-        } catch {
-          return undefined;
-        }
-        // React 的 effect 只接受「函数」或「不返回」。宿主 subscribe 现在返回函数，
-        // 但哪天改成返回订阅对象，直接 return 会让整棵组件树抛 destroy is not a function，
-        // 表现成「插件整个消失」——所以这里必须自己包一层。
-        if (typeof off === "function") return off;
-        return () => {
-          try {
-            if (off && typeof off.unsubscribe === "function") off.unsubscribe();
-          } catch {
-            /* 退订失败不影响界面 */
-          }
-        };
-      }, []);
-      return React.useCallback((key, vars) => translate(lang, key, vars), [lang]);
+      return React.useCallback((key, vars) => translate("zh", key, vars), []);
     }
 
     const C = {
@@ -937,6 +775,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ["slots"],
       // 供判据与调试看：字典与翻译函数在同一模块内，测试不用重跑渲染
+      // 只保留中文表：判据用它验「文案表完整、界面不读宿主 locale」
       i18n: { ns: NS, dict: DICT, translate, detect: detectLang },
       /** apply 里每一步单独兜住：任何一步失败都不许把整块界面带走。 */
       problems: [],
@@ -964,22 +803,7 @@ window.__ModuleLoader__.load({
         guard("slot:view", () => ctx.slots.inject("conversation.view", () =>
           ctx.slots.register({ name: "conversation.view", id: VIEW_ID, order: 30, label: () => translate(detectLang(), "view.label") }, ConversationBar)));
 
-        // locale 是可选加成：拿到就跟随「设置 → 常规」的语言，拿不到就走 navigator。
-        // 读 ctx.locale 本身也可能抛（未声明注入时），所以整段进 guard。
-        localeRuntime = null;
-        guard("locale-ctx", () => {
-          const svc = ctx.locale;
-          if (svc && typeof svc.register === "function") localeRuntime = svc;
-        });
-        if (localeRuntime) {
-          guard("locale-register", () => {
-            const out = localeRuntime.register(NS, DICT);
-            // cordis 的 effect 回调必须返回函数或 undefined；register 的返回值不一定是函数。
-            if (typeof ctx.effect === "function") {
-              ctx.effect(() => (typeof out === "function" ? out : () => {}), "infinite-gen-n: locale dict");
-            }
-          });
-        }
+        // 不读 ctx.locale：DSH 的 ctx 读未声明服务会抛，界面不依赖语言服务。
       },
     };
   },

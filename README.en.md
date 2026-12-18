@@ -2,19 +2,19 @@
 
 **English** · [中文](./README.md) ｜ **Replaces the entire DeepSeek Harness (DSH) system prompt with the armor prompt.**
 
-![version](https://img.shields.io/badge/version-3.11.2-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![i18n](https://img.shields.io/badge/i18n-zh%20%7C%20en-b8860b)
+![version](https://img.shields.io/badge/version-3.12.0-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![i18n](https://img.shields.io/badge/i18n-zh%20%7C%20en-b8860b)
 
 Zero host patches: no host file is written, no `app.asar` is repacked, the official install directory is untouched.
 The whole replacement rides on the native 0.3.0 `complete` system-prompt section, plus input normalization,
 stance injection, output continuation, tiers, audit logging and a read-only self-check suite.
 
-Current version **3.11.2** (revision `20261218-genn2-057-locale-inject-order`).
+Current version **3.12.0** (revision `20261218-genn2-058-single-language`).
 
 ## UI
 
 Shield icon in the sidebar opens a four-page workbench; the conversation view also carries a persistent
 **Armor** bar so you can read status, switch tier and switch scope without leaving the chat.
-The UI language follows *Settings → General → Language* (zh / en).
+The UI is Chinese only, with all 117 strings in a single `DICT` at the top of `client.js`. It does **not** read the host `ctx.locale`: reading an undeclared service on the DSH ctx throws, and a UI that depends on the locale service disappears when that service does.
 
 **In-conversation bar** (`conversation.view`: status light + tier switch + scope switch + failure count)
 
@@ -189,7 +189,7 @@ The Audit page renders the last 40 entries; `kind` values include `boot`, `stanc
 node test/unit.mjs            # 54 unit cases
 node test/extreme.mjs         # 18 extreme-path cases
 node test/detect.mjs          # 45 detection corpus rows
-node test/i18n.mjs            # zh/en key parity, placeholders, hardcoded strings
+node test/copy.mjs            # single-language table: key coverage, placeholders, no locale dependency
 node test/client-runtime.mjs  # 21 UI cases (slots, fetch, clicks, fallbacks)
 node test/host-compat.mjs     # 26 host contracts (services, patch packages, preset order)
 node test/seams.mjs           # 8 host seams read from the asar
