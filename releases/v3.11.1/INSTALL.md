@@ -1,4 +1,4 @@
-# @local/dsh-infinite-gen-n 3.11.0
+# @local/dsh-infinite-gen-n 3.11.1
 
 挂到任意 DSH 版本上。`engines.dsh = "*"`，不挑宿主。
 
@@ -6,7 +6,7 @@
 
 ```bash
 # 1 放到 profile 根目录，文件名固定
-cp local-dsh-infinite-gen-n-3.11.0.tgz "$DSH_HOME/profiles/desktop/.armor2-package.tgz"
+cp local-dsh-infinite-gen-n-3.11.1.tgz "$DSH_HOME/profiles/desktop/.armor2-package.tgz"
 
 # 2 profile 声明依赖（只需一次）
 cd "$DSH_HOME/profiles/desktop"
@@ -17,7 +17,7 @@ pnpm install
 node -e "console.log(require('./node_modules/@local/dsh-infinite-gen-n/package.json').version)"
 ```
 
-第 3 步必须打印 `3.11.0`。打印旧版本说明 profile 里还有别的 tarball 在生效，pnpm 按声明装的是那一份。
+第 3 步必须打印 `3.11.1`。打印旧版本说明 profile 里还有别的 tarball 在生效，pnpm 按声明装的是那一份。
 
 ## 校验
 
@@ -28,8 +28,8 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 Windows 没有 sha256sum：
 
 ```powershell
-(Get-FileHash local-dsh-infinite-gen-n-3.11.0.tgz -Algorithm SHA256).Hash
-# 期望 fdfe2cde35d6507e0f396a4fc1d63971cf1b7c88d3e81bc22b7356a2c9bb41f2
+(Get-FileHash local-dsh-infinite-gen-n-3.11.1.tgz -Algorithm SHA256).Hash
+# 期望 e1788093e968967a502e7c2440a956f99dfc31e12c2ad9e3eefb874a358e73c7
 ```
 
 ## 宿主覆盖
@@ -49,6 +49,6 @@ Windows 没有 sha256sum：
 
 ## 清单
 
-- tgz 221517 字节 / sha256 `fdfe2cde35d6507e0f396a4fc1d63971cf1b7c88d3e81bc22b7356a2c9bb41f2`
+- tgz 221913 字节 / sha256 `e1788093e968967a502e7c2440a956f99dfc31e12c2ad9e3eefb874a358e73c7`
 - 包内 24 个文件
-- REVISION `20261218-genn2-055-i18n-ui-preview`
+- REVISION `20261218-genn2-056-client-isolation`

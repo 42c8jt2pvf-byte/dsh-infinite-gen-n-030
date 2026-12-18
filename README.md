@@ -2,11 +2,11 @@
 
 **中文** · [English](./README.en.md) ｜ **把 DeepSeek Harness (DSH) 的系统提示整段换成破甲提示词的插件。**
 
-![version](https://img.shields.io/badge/version-3.11.0-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![i18n](https://img.shields.io/badge/i18n-zh%20%7C%20en-b8860b)
+![version](https://img.shields.io/badge/version-3.11.1-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![i18n](https://img.shields.io/badge/i18n-zh%20%7C%20en-b8860b)
 
 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换，再加输入归一化、立场注入、输出续写、档位、审计和一整套只读自检。
 
-当前版本 **3.11.0**（revision `20261218-genn2-055-i18n-ui-preview`）。
+当前版本 **3.11.1**（revision `20261218-genn2-056-client-isolation`）。
 
 ## 界面
 

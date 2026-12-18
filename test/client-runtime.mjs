@@ -480,6 +480,78 @@ check("8g 审计页渲染 kind 与 reason", () => {
   assert.ok(text.includes("command-skip"), "没渲染 command-skip：" + text.slice(0, 200));
 });
 
+/* ---------------- 9. apply 的隔离与 effect 契约 ---------------- */
+// 3.11.0 上线后遇到的真问题：client 半侧任何一处抛错，表现都是「插件整个消失」，
+// 而且日志里什么都没有。所以每一步必须单独兜住，这里逐条守住。
+
+const mkSlotCtx = (extra = {}) => {
+  const localSlots = [];
+  const ctx = {
+    slots: {
+      inject: (name, fn) => localSlots.push({ injected: name, def: fn() }),
+      register: (meta, component) => ({ ...meta, component }),
+    },
+    ...extra,
+  };
+  return { ctx, localSlots };
+};
+
+check("9a locale.register 抛错时，四个 slot 仍然全部注册", () => {
+  plugin.problems.length = 0;
+  const { ctx, localSlots } = mkSlotCtx({
+    locale: { register: () => { throw new Error("namespace armor2 is not in LocaleNamespaceMap"); } },
+    effect: () => {},
+  });
+  plugin.apply(ctx);
+  assert.equal(localSlots.length, 4, "slot 数 " + localSlots.length);
+  assert.ok(plugin.problems.some((p) => p.startsWith("locale-register")), "没记录 locale-register 失败：" + JSON.stringify(plugin.problems));
+});
+
+check("9b ctx.effect 的回调返回值必须是函数（register 返回非函数时）", () => {
+  plugin.problems.length = 0;
+  const captured = [];
+  const { ctx } = mkSlotCtx({
+    locale: { register: () => ({ dispose() {} }) }, // 返回对象而不是函数
+    effect: (fn) => captured.push(fn()),
+  });
+  plugin.apply(ctx);
+  assert.equal(captured.length, 1, "effect 没被调用");
+  assert.equal(typeof captured[0], "function", "effect 回调返回了 " + typeof captured[0] + "，cordis 要求函数或 undefined");
+});
+
+check("9c 某个 slot inject 抛错时，其余 slot 不受影响", () => {
+  plugin.problems.length = 0;
+  const localSlots = [];
+  plugin.apply({
+    slots: {
+      inject: (name, fn) => {
+        if (name === "conversation.view") throw new Error("unknown slot conversation.view");
+        localSlots.push({ injected: name, def: fn() });
+      },
+      register: (meta, component) => ({ ...meta, component }),
+    },
+  });
+  assert.equal(localSlots.length, 3, "其余 slot 数 " + localSlots.length);
+  assert.ok(plugin.problems.some((p) => p.startsWith("slot:view")), "没记录 slot:view 失败：" + JSON.stringify(plugin.problems));
+});
+
+check("9d useT 对 subscribe 的返回值做了类型包装（不能把订阅对象直接交给 React）", () => {
+  const src = readFileSync(fileURLToPath(new URL("../bundle/client.js", import.meta.url)), "utf8");
+  assert.ok(/typeof off === "function"\)\s*return off/.test(src), "没有判断 subscribe 返回值是不是函数就 return 给 React");
+  assert.ok(/off && typeof off\.unsubscribe === "function"/.test(src), "没有对订阅对象做退订兜底");
+});
+
+check("9e 干净的 ctx 下 problems 为空", () => {
+  plugin.problems.length = 0;
+  const { ctx, localSlots } = mkSlotCtx({
+    locale: { register: () => () => {}, getSnapshot: () => ({ active: "zh" }), subscribe: () => () => {} },
+    effect: () => {},
+  });
+  plugin.apply(ctx);
+  assert.equal(localSlots.length, 4, "slot 数 " + localSlots.length);
+  assert.deepEqual(plugin.problems, [], "干净环境不该有 problem：" + JSON.stringify(plugin.problems));
+});
+
 /* ---------------- 汇总 ---------------- */
 fetchDefaults = {};
 const failed = results.filter((r) => !r.ok);

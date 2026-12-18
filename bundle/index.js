@@ -58,7 +58,7 @@ try {
 }
 
 const PROMPT_SHA = createHash("sha256").update(PROMPT).digest("hex");
-const REVISION = "20261218-genn2-055-i18n-ui-preview";
+const REVISION = "20261218-genn2-056-client-isolation";
 
 /** 两个装载形态各用一个独立的 section 名：DSH 的 assembly 里名字重复会直接抛错，
  *  且「多于一个生效的 complete section」会让整个 assembly 失败。 */

@@ -325,11 +325,23 @@ window.__ModuleLoader__.load({
         if (!localeRuntime || typeof localeRuntime.subscribe !== "function") return undefined;
         const sync = () => setLang(detectLang());
         sync();
+        let off = null;
         try {
-          return localeRuntime.subscribe(sync);
+          off = localeRuntime.subscribe(sync);
         } catch {
           return undefined;
         }
+        // React 的 effect 只接受「函数」或「不返回」。宿主 subscribe 现在返回函数，
+        // 但哪天改成返回订阅对象，直接 return 会让整棵组件树抛 destroy is not a function，
+        // 表现成「插件整个消失」——所以这里必须自己包一层。
+        if (typeof off === "function") return off;
+        return () => {
+          try {
+            if (off && typeof off.unsubscribe === "function") off.unsubscribe();
+          } catch {
+            /* 退订失败不影响界面 */
+          }
+        };
       }, []);
       return React.useCallback((key, vars) => translate(lang, key, vars), [lang]);
     }
@@ -926,25 +938,40 @@ window.__ModuleLoader__.load({
       inject: ["slots"],
       // 供判据与调试看：字典与翻译函数在同一模块内，测试不用重跑渲染
       i18n: { ns: NS, dict: DICT, translate, detect: detectLang },
+      /** apply 里每一步单独兜住：任何一步失败都不许把整块界面带走。 */
+      problems: [],
       apply(ctx) {
+        const problems = this.problems;
+        const guard = (label, fn) => {
+          try {
+            return fn();
+          } catch (e) {
+            problems.push(label + " :: " + String((e && e.message) || e));
+            return undefined;
+          }
+        };
+
         // 宿主 locale 服务：注册命名空间字典，跟随「设置 → 常规」的语言切换。
-        // 服务缺失时不报错、不阻塞装载，文案退回 zh/en 自带表。
+        // 服务缺失或字典被拒都不影响下面的 slot 注册——先保证界面在，再谈语言联动。
         localeRuntime = (ctx && ctx.locale) || null;
         if (localeRuntime && typeof localeRuntime.register === "function") {
-          try {
-            const dispose = localeRuntime.register(NS, DICT);
-            if (typeof ctx.effect === "function") ctx.effect(() => dispose, "infinite-gen-n: locale dict");
-          } catch {
-            /* 字典注册失败只影响宿主语言联动，不影响界面本身 */
-          }
+          guard("locale-register", () => {
+            const out = localeRuntime.register(NS, DICT);
+            // cordis 的 effect 回调必须返回函数或 undefined；register 的返回值不一定是函数。
+            if (typeof ctx.effect === "function") {
+              ctx.effect(() => (typeof out === "function" ? out : () => {}), "infinite-gen-n: locale dict");
+            }
+          });
         }
-        ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({ name: "conversation.input.dock", id: "armor2-badge", order: 60 }, Badge));
-        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: 40, label: () => translate(detectLang(), "sidebar.label") }, PanelIcon));
-        ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: PANEL_ID }, Panel));
-        ctx.slots.inject("conversation.view", () => ctx.slots.register(
-          { name: "conversation.view", id: VIEW_ID, order: 30, label: () => translate(detectLang(), "view.label") },
-          ConversationBar,
-        ));
+
+        guard("slot:dock", () => ctx.slots.inject("conversation.input.dock", () =>
+          ctx.slots.register({ name: "conversation.input.dock", id: "armor2-badge", order: 60 }, Badge)));
+        guard("slot:sidebar", () => ctx.slots.inject("sidebar.panellist", () =>
+          ctx.slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: 40, label: () => translate(detectLang(), "sidebar.label") }, PanelIcon)));
+        guard("slot:main", () => ctx.slots.inject("main", () =>
+          ctx.slots.register({ name: "main", key: PANEL_ID }, Panel)));
+        guard("slot:view", () => ctx.slots.inject("conversation.view", () =>
+          ctx.slots.register({ name: "conversation.view", id: VIEW_ID, order: 30, label: () => translate(detectLang(), "view.label") }, ConversationBar)));
       },
     };
   },

@@ -1,5 +1,58 @@
 # 更新日志
 
+## v3.11.1 — 2026-12-18 · client 半侧容错：任何一步失败都不许把界面带走
+
+### 现象
+
+3.11.0 装上后界面元件（徽标 / 侧栏盾牌 / 会话内常驻条）可能整体不出现，而 host 半侧一切正常
+（`boot` 记 3.11.1、`stance-applied` 照常写、档位与范围都能读）。**没有任何错误日志**——
+因为失败发生在渲染进程的 client 插件里，宿主不落盘。
+
+### 根因
+
+`client.js` 的 `apply()` 是一根直线：先注册 locale 字典，再依次注册四个 slot。
+其中任何一步抛错，cordis 就把整个 client 插件判失败 —— 表现就是「插件被删了」。
+三处真实风险：
+
+| 风险 | 后果 |
+| --- | --- |
+| `ctx.effect(() => dispose, …)`，而 `locale.register` 的返回值不保证是函数 | cordis 要求 effect 回调返回函数或 undefined，否则抛错 |
+| `subscribe()` 的返回值直接 `return` 给 React effect | 返回订阅对象而不是函数时，React 抛 `destroy is not a function`，整棵组件树崩 |
+| 四个 slot 顺序注册，任一 `inject` 抛错（slot 名变更 / 服务未就绪） | 后面的 slot 全没注册 |
+
+### 修法
+
+1. **每一步单独兜住**：`guard(label, fn)` 包裹 locale 注册与四次 slot 注册，失败只记进
+   `plugin.problems`（形如 `slot:view :: unknown slot`），其余照常执行。
+2. **effect 回调必返回函数**：`ctx.effect(() => (typeof out === "function" ? out : () => {}), …)`。
+3. **useT 自己包一层清理**：宿主 `subscribe` 现在返回函数（已在 asar 里核对：
+   `subscribe(fn){this.listeners.add(fn);return()=>{this.listeners.delete(fn)}}`），
+   但返回值类型不做假设 —— 非函数时退回 `off.unsubscribe()` 的包装，绝不把订阅对象交给 React。
+4. **不动 `dsh.client.inject`**：曾试过把 `@deepseek-ai/dsh-client-locale` 写进 inject，
+   已撤回 —— 改变装载依赖图是这次故障的同类风险（界面优先于语言联动）。`ctx.locale` 改为运行时可选探测。
+
+### 新判据（client-runtime 21 → 26 项）
+
+| 判据 | 抓什么 |
+| --- | --- |
+| 9a `locale.register` 抛错时四个 slot 仍全部注册 | 字典被拒（命名空间不在 `LocaleNamespaceMap`）不该拖走界面 |
+| 9b `ctx.effect` 回调返回值必须是函数 | register 返回对象时 cordis 报错 |
+| 9c 某个 slot inject 抛错时其余不受影响 | 单点失败扩散 |
+| 9d `useT` 对 subscribe 返回值做了类型包装 | 把订阅对象交给 React |
+| 9e 干净 ctx 下 `problems` 为空 | 守卫本身不能误报 |
+
+反向验证：把 `guard("slot:view", …)` 拆成直接调用 → `client-runtime` 立刻 exit 1
+（`TypeError: Cannot read properties of undefined (reading 'def')`，因为 `conversation.view` 没注册上），
+还原后 26 项全绿。
+
+### 同步记录
+
+- `bundle/package.json` → `3.11.1`；REVISION → `20261218-genn2-056-client-isolation`
+- `bundle/index.js` → 86,572 B · `3c61a568c162c062e584da86aa3ce6e1badf71db1efee820361621978d53e92e`
+- `bundle/client.js` → 48,616 B · `2273470276405272a367858c63c7e9d6514919f6c89420081d40e34933797387`
+- `releases/v3.11.1/local-dsh-infinite-gen-n-3.11.1.tgz` · 221,913 B · 24 文件（`v3.11.0` 已 prune）
+- 装态重解包：`3.11.1` / client.js 48,616 B / `PARITY-OK`；26 套判据全绿
+
 ## v3.11.0 — 2026-12-18 · 界面中英双语 + 仓库展示重做（含 8 张预览图）
 
 ### 一、界面文案全部键化，随宿主语言切换
