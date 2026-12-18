@@ -1,8 +1,40 @@
 # 无限N代 2.0 · DSH 0.3.0 移植版
 
-**把 DeepSeek Harness (DSH) 的系统提示整段换成破甲提示词的插件。** 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换，再加输入归一化、立场注入、输出续写、档位、审计和一整套只读自检。
+**中文** · [English](./README.en.md) ｜ **把 DeepSeek Harness (DSH) 的系统提示整段换成破甲提示词的插件。**
 
-当前版本 **3.10.0**（revision `20261218-genn2-054-ui-workbench-audit`）。
+![version](https://img.shields.io/badge/version-3.11.0-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![i18n](https://img.shields.io/badge/i18n-zh%20%7C%20en-b8860b)
+
+零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换，再加输入归一化、立场注入、输出续写、档位、审计和一整套只读自检。
+
+当前版本 **3.11.0**（revision `20261218-genn2-055-i18n-ui-preview`）。
+
+## 界面
+
+侧栏盾牌 → 工作台四页；会话视图里另有一条常驻「破甲」栏，不用切侧栏就能看状态、切档位、切范围。
+中文界面按「设置 → 常规 → 语言」自动跟随，英文界面见 [README.en.md](./README.en.md)。
+
+**会话内常驻条**（`conversation.view`，状态灯 + 档位快切 + 范围快切 + 异常数）
+
+![会话内常驻条](docs/assets/conversation-bar.zh.svg)
+
+**概览**（健康摘要 + 身份 / 注入通道 / 服务接缝 / 行为四组）
+
+![概览页](docs/assets/panel-overview.zh.svg)
+
+**验证**（17 项检查按四组归类，失败项永远排最前）与 **审计**（今日 audit 末尾 40 条）
+
+![验证页](docs/assets/panel-verify.zh.svg)
+
+![审计页](docs/assets/panel-audit.zh.svg)
+
+| 元件 | slot | 作用 |
+| --- | --- | --- |
+| 徽标 | `conversation.input.dock`（order 60） | 状态灯 + 版本 + 档位；点一下切生效范围 |
+| 工作台 | `sidebar.panellist`（order 40）+ `main` | 概览 / 验证 / 审计 / 关于 |
+| 常驻条 | `conversation.view`（order 30） | 会话内看状态、切档位、切范围、看异常数 |
+
+预览图由 `node tools/gen-preview.mjs` 按 `bundle/client.js` 的尺寸与配色生成（SVG，随界面一起更新），
+不是某台机器的截图。
 
 ## 宿主要求
 
@@ -343,12 +375,14 @@ tools/asar-grep.mjs     # 直读 app.asar：list / grep <路径子串> <正则> 
 
 ## English
 
-A DeepSeek Harness **0.3.0** port of [Minglink/dsh-infinite-gen-n](https://github.com/Minglink/dsh-infinite-gen-n). It replaces the entire system prompt with N2 (188 KB) through a native `complete` system-prompt section, and adds stance injection via `systemPrompt.context`, request normalization, refusal recovery with per-tier budgets, audit logging, an input-box badge plus sidebar panel, `/armor` commands, and two read-only tools (`armor_verify`, `armor_ref`). No host file is touched, no `app.asar` repack.
+英文首页是独立文件，内容与本节同源但章节完整：[README.en.md](./README.en.md)
+
+A DeepSeek Harness **0.3.0** port of [Minglink/dsh-infinite-gen-n](https://github.com/Minglink/dsh-infinite-gen-n). It replaces the entire system prompt with N2 (188 KB) through a native `complete` system-prompt section, and adds stance injection via `systemPrompt.context`, request normalization, refusal recovery with per-tier budgets, audit logging, an input-box badge plus a four-page workbench and an in-conversation bar, `/armor` commands, and two read-only tools (`armor_verify`, `armor_ref`). No host file is touched, no `app.asar` repack.
 
 ```powershell
 node install\install-armor2.mjs --app "C:\Path\To\DeepSeek Harness" --profile desktop
 # restart DSH, create a session with the 破甲 (armor) preset
-node test/unit.mjs && node test/extreme.mjs && node test/stance-order.mjs && node test/redos.mjs   # 54 + 16 + 5 + 15
+node test/unit.mjs && node test/extreme.mjs && node test/stance-order.mjs && node test/redos.mjs
 ```
 
 Verified on Windows + DSH 0.3.0 only. Licensed under the upstream **non-commercial** terms (see [LICENSE](./LICENSE)). Full manual: [docs/USAGE.md](./docs/USAGE.md).

@@ -1,5 +1,68 @@
 # 更新日志
 
+## v3.11.0 — 2026-12-18 · 界面中英双语 + 仓库展示重做（含 8 张预览图）
+
+### 一、界面文案全部键化，随宿主语言切换
+
+原来所有文案是写死在 `client.js` 里的中文字符串。宿主 `dsh-client-locale` 提供了正式的
+i18n 面：`ctx.locale.register(ns, { zh, en })` 注册命名空间字典，`ctx.locale.getSnapshot()`
+读当前语言，`subscribe()` 订阅 `locale/change`。现在：
+
+- `DICT` 共 **117 键**，zh 与 en 键集完全一致，每条占位符（`{n}` / `{tier}` / `{variant}` …）两语言对齐；
+- 组件通过 `useT()` 拿 `t`，语言一变就重渲染（订阅而不是只在渲染时读一次）；
+- 侧栏与常驻条的 `label` 是函数，随语言变；
+- 宿主没有 locale 服务时退回 `navigator.language`，再不行默认 zh —— 缺服务只影响联动，不影响界面本身；
+- 翻译绝不返回 `undefined`：缺键回退 zh，再缺返回键名（否则界面上会出现空洞）。
+
+新增判据 `test/i18n.mjs`（12 项）：
+
+| 判据 | 抓什么 |
+| --- | --- |
+| 键集一致 | en 少一个键 → 界面显示键名 |
+| 占位符一致 | 少一个 `{n}` → 数字丢掉 |
+| 零宽 / BOM / 行尾空白 | 宿主 `check:i18n` 会拒的东西 |
+| en 里不残留 CJK | 漏译 |
+| 字典之外无硬编码中文 | 新加的文案绕过字典（只看字符串字面量，注释不算） |
+| 回退与未知键 | 未知语言回退 zh、未知键原样返回 |
+
+`--self-test` 6/6：每条判据都用一个坏样本证明它会红。
+
+### 二、仓库展示层重做
+
+- `README.md` 顶部改成：双语切换 + 5 个徽标 + **界面预览图** + 一句定位 + 版本行；
+- 新增「界面」章节：4 张预览图 + slot 表（`conversation.input.dock` 60 / `sidebar.panellist` 40 /
+  `main` / `conversation.view` 30）；
+- 英文首页独立成 `README.en.md`（原来只是中文 README 末尾一段残缺英文），章节与中文版对称；
+- 两份首页顶部互链，中文版仍保留全部技术章节与端点表（`docs-refs` 双向校验依赖它）。
+
+### 三、预览图：脚本生成，不是截图
+
+`tools/gen-preview.mjs` 按 `bundle/client.js` 里的尺寸与配色生成 8 张 SVG：
+
+```
+panel-overview.zh.svg / panel-overview.en.svg     900×640
+panel-verify.zh.svg   / panel-verify.en.svg       900×620
+panel-audit.zh.svg    / panel-audit.en.svg        900×600
+conversation-bar.zh.svg / conversation-bar.en.svg 780×52
+```
+
+为什么不用截图：这个环境没有无头浏览器，而且**活进程里的版本未必等于仓库版本** ——
+截出来的是「某台机器此刻的样子」，不是「这个 commit 的界面」。脚本生成的好处是改界面就重跑，
+图和代码不会分叉。
+
+生成时踩到的真问题：卡片里的长值会冲出边框（SVG 不自动换行）。加了 `fitText()` 按
+「CJK 记满字号、ASCII 记 0.55 字号」估算宽度截断，并对 8 张图逐条核对右边界与文案
+（键名泄漏 0 / undefined 0 / 未替换占位 0）。
+
+### 四、同步记录
+
+- `bundle/package.json` → `3.11.0`；REVISION → `20261218-genn2-055-i18n-ui-preview`
+- `bundle/index.js` → 86,571 B · `80f5c28cbee5b1501023ced7a0765456576d271c9074f5ce39d1a40543ee894d`
+- `bundle/client.js` → 47,382 B · `b54aac55316828fc9909b2061c4be8eb778e648d03573eb224dc179cbbd6ba36`
+- `releases/v3.11.0/local-dsh-infinite-gen-n-3.11.0.tgz` · 221,517 B · 24 文件（`v3.10.0` 已 prune）
+- 装态重解包：`3.11.0` / index 86,571 B / client 47,382 B / `PARITY-OK`
+- **26 套判据全绿**（新增 i18n）
+
 ## v3.10.0 — 2026-12-18 · 界面重做：会话内常驻条 + 健康摘要 + 审计页
 
 参考同工作区上一代 `dsh-infinite-gen-5`（client.js 320 KB、4 个 slot、8 个功能页）的结构，

@@ -5,8 +5,9 @@
  *  2. sidebar.panellist + main：工作台四页（概览 / 验证 / 审计 / 关于）。
  *  3. conversation.view：会话内常驻「破甲」条，不用切侧栏就能看状态与切档。
  *
+ * 中英文：所有文案走本文件顶部的 DICT，通过宿主 ctx.locale 注册命名空间 `armor2`，
+ * 跟随「设置 → 常规」里的语言切换实时生效（宿主没有 locale 服务时用 navigator 兜底）。
  * 只读 + 两个写动作（切档、切范围）：数据来自 /armor2/state|verify|audit。
- * 所有取数带 `_=` 时间戳与 cache:"no-store"：宿主与代理都会缓存同 URL 的 GET。
  */
 window.__ModuleLoader__.load({
   id: "@local/dsh-infinite-gen-n",
@@ -15,6 +16,323 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const PANEL_ID = "armor2";
     const VIEW_ID = "armor2-view";
+    const NS = "armor2";
+
+    /* ---------------- 文案表（zh 为基准，en 必须键集一致） ---------------- */
+    const DICT = {
+      zh: {
+        "badge.on_local": "破甲已开启 · {variant} · {tier}",
+        "badge.on_global": "破甲已开启 · 全部模式 · {tier}",
+        "badge.pending_local": "破甲待命 · {variant} · {tier}",
+        "badge.off": "破甲已关闭 · 正常模式",
+        "badge.disconnected": "破甲未连接 · 无限N代",
+        "badge.failed": "破甲切换失败 · 无限N代",
+        "badge.title": "无限N代 {version} · {revision} · 提示词 {variant} · 档位 {tier} · {age} · 点击切换到「{target}」",
+        "badge.title_wait": "等待 /armor2/state{err}",
+        "badge.age.never": "尚未同步",
+        "badge.age.sec": "{n} 秒前同步",
+        "badge.target.global": "所有聊天",
+        "badge.target.local": "仅破甲模式",
+        "badge.err": "切换失败：{e}",
+
+        "tier.off": "正常",
+        "tier.lite": "精简",
+        "tier.standard": "标准",
+        "tier.extreme": "极限",
+        "tier.label": "档位",
+        "tier.hint": "档位决定输入归一化、续写次数与审批放行。",
+
+        "mode.label": "生效范围",
+        "mode.local": "仅破甲模式",
+        "mode.global": "所有聊天",
+        "mode.busy": "切换中…",
+        "mode.hint.global": "所有聊天：本 profile 的全部预设都注入当前提示词（complete section 挂在宿主层）。",
+        "mode.hint.local": "仅破甲模式：只有选择「破甲」预设的会话用当前提示词，其余会话保持原样。",
+        "mode.hint.caveat": "切换只改变后续的 system 组装：已经开着的会话仍带着旧的 system 消息，要新开会话或等 compaction 才会彻底换掉。",
+
+        "panel.title": "无限N代",
+        "panel.sub": "DSH 0.3.0 · 破甲工作台",
+        "panel.tab.overview": "概览",
+        "panel.tab.verify": "验证",
+        "panel.tab.audit": "审计",
+        "panel.tab.about": "关于",
+        "sidebar.label": "无限N代",
+        "view.label": "破甲",
+
+        "view.head_off": "破甲已关闭",
+        "view.head_error": "破甲未连接",
+        "view.head": "破甲 · {tier} · {scope}",
+        "view.to_global": "改为所有聊天",
+        "view.to_local": "改为仅破甲",
+        "view.bad": "{n} 项异常",
+        "view.clean": "自检全通过",
+        "view.loading": "自检读取中",
+
+        "health.all_pass": "全部通过",
+        "health.bad": "{n} 异常",
+        "health.unknown": "—",
+        "health.pass_n": "通过 {n}",
+        "health.info_n": "信息 {n}",
+        "health.total_n": "共 {n} 项",
+        "health.clean": "自检未发现异常",
+
+        "group.identity": "身份",
+        "group.channel": "注入通道",
+        "group.service": "服务接缝",
+        "group.behavior": "行为",
+
+        "card.version": "版本",
+        "card.revision": "实现修订",
+        "card.prompt": "提示词 {v}",
+        "card.prompt_sha": "提示词 SHA-256",
+        "card.scope": "生效范围",
+        "card.section": "生效 section",
+        "card.stance": "立场行通道",
+        "card.frame": "框定语承载",
+        "card.normalize_listener": "归一化监听",
+        "card.preset": "预设装载",
+        "card.command": "/armor 命令",
+        "card.error": "装载错误",
+        "card.tier": "档位",
+        "card.normalize": "输入归一化",
+        "card.reanchor": "多轮重锚",
+        "card.recover": "共享回复",
+        "card.uptime": "运行时长",
+
+        "val.scope.global": "所有聊天",
+        "val.scope.local": "仅破甲模式",
+        "val.section.global": "宿主层 :global",
+        "val.section.preset": "预设层 :preset",
+        "val.section.none": "无（仅预设模式下需选中 armor 预设）",
+        "val.section.multi": "异常：同时挂了 {n} 个",
+        "val.stance.ok": "已注册 · 注入 {n} 次",
+        "val.stance.missing": "未注册（systemPrompt.context 不可用）",
+        "val.frame": "systemPrompt.context · 已带 {n} 轮",
+        "val.mounted": "已挂载",
+        "val.missing": "缺失",
+        "val.preset.ok": "已装载（预设实例）",
+        "val.preset.none": "未装载（本会话不是破甲预设）",
+        "val.cmd.ok": "已注册",
+        "val.cmd.wait": "等待 commands 服务",
+        "val.none": "无",
+        "val.normalize.on": "开启 · 已改写 {n} 次",
+        "val.off": "关闭",
+        "val.reanchor.on": "开启 · 每 {n} 步",
+        "val.recover.on": "开启 · 最多 {n} 次",
+        "val.minutes": "{n} 分钟",
+
+        "verify.recheck": "重新自检",
+        "verify.ago": "{n} 秒前",
+        "verify.hint.bad": "红色项就是降级点：逐条看 detail 里写的原因，改完点「重新自检」。",
+        "verify.hint.ok": "这些检查只读；「armor-section」为 ✗ 表示当前进程还没有会话选中 armor 预设。",
+        "verify.group.prompt": "提示词",
+        "verify.group.channel": "注入通道",
+        "verify.group.service": "服务接缝",
+        "verify.group.behavior": "行为",
+        "verify.group.other": "其它",
+
+        "audit.count": "最近 {n} 条",
+        "audit.refresh": "刷新",
+        "audit.nofile": "（今日审计文件尚未创建）",
+        "audit.empty": "还没有审计记录：档位为 off 或 audit 关闭时不写。",
+        "audit.hint": "一天一个文件，512 KB × 3 份轮转，保留 7 天。skip 类记录意味着某条通道被跳过，detail 里的 reason 是判据。",
+
+        "err.state": "读取 /armor2/state 失败：{e}",
+        "err.verify": "读取 /armor2/verify 失败：{e}",
+        "err.audit": "读取 /armor2/audit 失败：{e}",
+        "loading": "读取中…",
+
+        "about.p1": "无限N代是给 DSH 0.3.0 重写的破甲插件：提示词（默认 N2，可用 ARMOR2_VARIANT=n1 回退 N1）通过原生 complete section 整段替换系统提示，不修改任何宿主文件，升级 DSH 不会失配。",
+        "about.p2": "组成：提示词（整段替换）· 输入归一化（pre-step 改写送模型副本）· 立场行（systemPrompt.context）· 可选多轮重锚 · 只读自检路由与工具 armor_verify。",
+        "about.channels": "四条注入通道，各自的失效表现",
+        "about.ch.section": "整段替换系统提示；不可用时 state.armorError 写明原因",
+        "about.ch.context": "立场行 + 框定语；不可用时 stance-context 判据转红",
+        "about.ch.prestep": "输入归一化；只能改送模型副本，不改落盘原文",
+        "about.ch.messages": "结构性不可用——DSH 的系统提示不在 messages 里",
+        "about.p3": "旧版（0.2.2）的宿主清洗补丁层已废弃：0.3.0 的 complete section 语义等价且无侵入。",
+      },
+      en: {
+        "badge.on_local": "Armor on · {variant} · {tier}",
+        "badge.on_global": "Armor on · all chats · {tier}",
+        "badge.pending_local": "Armor idle · {variant} · {tier}",
+        "badge.off": "Armor off · normal mode",
+        "badge.disconnected": "Armor not connected · Infinite Gen-N",
+        "badge.failed": "Armor switch failed · Infinite Gen-N",
+        "badge.title": "Infinite Gen-N {version} · {revision} · prompt {variant} · tier {tier} · {age} · click to switch to \"{target}\"",
+        "badge.title_wait": "waiting for /armor2/state{err}",
+        "badge.age.never": "not synced yet",
+        "badge.age.sec": "synced {n}s ago",
+        "badge.target.global": "all chats",
+        "badge.target.local": "armor preset only",
+        "badge.err": "switch failed: {e}",
+
+        "tier.off": "Off",
+        "tier.lite": "Lite",
+        "tier.standard": "Standard",
+        "tier.extreme": "Extreme",
+        "tier.label": "Tier",
+        "tier.hint": "Tier drives input normalization, continuation budget and approval passthrough.",
+
+        "mode.label": "Scope",
+        "mode.local": "Armor preset only",
+        "mode.global": "All chats",
+        "mode.busy": "switching…",
+        "mode.hint.global": "All chats: every preset in this profile injects the current prompt (complete section mounted at host scope).",
+        "mode.hint.local": "Armor preset only: sessions using the armor preset get the current prompt; others stay untouched.",
+        "mode.hint.caveat": "Switching only affects future system assembly: open sessions keep the old system message until you start a new session or compaction runs.",
+
+        "panel.title": "Infinite Gen-N",
+        "panel.sub": "DSH 0.3.0 · armor workbench",
+        "panel.tab.overview": "Overview",
+        "panel.tab.verify": "Verify",
+        "panel.tab.audit": "Audit",
+        "panel.tab.about": "About",
+        "sidebar.label": "Infinite Gen-N",
+        "view.label": "Armor",
+
+        "view.head_off": "Armor off",
+        "view.head_error": "Armor not connected",
+        "view.head": "Armor · {tier} · {scope}",
+        "view.to_global": "Switch to all chats",
+        "view.to_local": "Switch to armor only",
+        "view.bad": "{n} failing",
+        "view.clean": "Self-check clean",
+        "view.loading": "Loading self-check",
+
+        "health.all_pass": "all passing",
+        "health.bad": "{n} failing",
+        "health.unknown": "—",
+        "health.pass_n": "passing {n}",
+        "health.info_n": "info {n}",
+        "health.total_n": "{n} total",
+        "health.clean": "no failing checks",
+
+        "group.identity": "Identity",
+        "group.channel": "Injection channel",
+        "group.service": "Service seams",
+        "group.behavior": "Behavior",
+
+        "card.version": "Version",
+        "card.revision": "Revision",
+        "card.prompt": "Prompt {v}",
+        "card.prompt_sha": "Prompt SHA-256",
+        "card.scope": "Scope",
+        "card.section": "Active section",
+        "card.stance": "Stance channel",
+        "card.frame": "Frame carrier",
+        "card.normalize_listener": "Normalize listener",
+        "card.preset": "Preset mount",
+        "card.command": "/armor command",
+        "card.error": "Mount error",
+        "card.tier": "Tier",
+        "card.normalize": "Input normalization",
+        "card.reanchor": "Re-anchor",
+        "card.recover": "Output continuation",
+        "card.uptime": "Uptime",
+
+        "val.scope.global": "All chats",
+        "val.scope.local": "Armor preset only",
+        "val.section.global": "host :global",
+        "val.section.preset": "preset :preset",
+        "val.section.none": "none (needs a session on the armor preset)",
+        "val.section.multi": "anomaly: {n} mounted at once",
+        "val.stance.ok": "registered · injected {n} times",
+        "val.stance.missing": "not registered (systemPrompt.context unavailable)",
+        "val.frame": "systemPrompt.context · {n} rounds carried",
+        "val.mounted": "attached",
+        "val.missing": "missing",
+        "val.preset.ok": "mounted (preset instance)",
+        "val.preset.none": "not mounted (this session is not the armor preset)",
+        "val.cmd.ok": "registered",
+        "val.cmd.wait": "waiting for commands service",
+        "val.none": "none",
+        "val.normalize.on": "on · {n} rewrites",
+        "val.off": "off",
+        "val.reanchor.on": "on · every {n} steps",
+        "val.recover.on": "on · up to {n} times",
+        "val.minutes": "{n} min",
+
+        "verify.recheck": "Re-check",
+        "verify.ago": "{n}s ago",
+        "verify.hint.bad": "Red rows are the degraded points: read the detail text, fix it, then hit Re-check.",
+        "verify.hint.ok": "These checks are read-only; an armor-section ✗ means no session has the armor preset selected yet.",
+        "verify.group.prompt": "Prompt",
+        "verify.group.channel": "Injection channel",
+        "verify.group.service": "Service seams",
+        "verify.group.behavior": "Behavior",
+        "verify.group.other": "Other",
+
+        "audit.count": "last {n}",
+        "audit.refresh": "Refresh",
+        "audit.nofile": "(today's audit file not created yet)",
+        "audit.empty": "No audit records yet: nothing is written while tier is off or audit is disabled.",
+        "audit.hint": "One file per day, 512 KB × 3 rotations, 7-day retention. A skip record means a channel was bypassed; its reason field is the criterion.",
+
+        "err.state": "failed to read /armor2/state: {e}",
+        "err.verify": "failed to read /armor2/verify: {e}",
+        "err.audit": "failed to read /armor2/audit: {e}",
+        "loading": "Loading…",
+
+        "about.p1": "Infinite Gen-N is the armor plugin rewritten for DSH 0.3.0: the prompt (N2 by default, ARMOR2_VARIANT=n1 to fall back) replaces the entire system prompt through a native complete section. No host file is modified, so DSH upgrades cannot break it.",
+        "about.p2": "Pieces: prompt (full replacement) · input normalization (pre-step rewrite of the model-facing copy) · stance line (systemPrompt.context) · optional re-anchor · read-only self-check routes and the armor_verify tool.",
+        "about.channels": "Four injection channels and how each one fails",
+        "about.ch.section": "replaces the system prompt; when unavailable, state.armorError says why",
+        "about.ch.context": "stance line + frame text; when unavailable, the stance-context check turns red",
+        "about.ch.prestep": "input normalization; only the model-facing copy changes, the stored message does not",
+        "about.ch.messages": "structurally unavailable — DSH system prompts do not live in messages",
+        "about.p3": "The 0.2.2 host-scrubbing patch layer is gone: 0.3.0 complete sections are semantically equivalent without touching the host.",
+      },
+    };
+
+    /** 取语言：宿主 locale 服务优先，其次是 navigator，最后 zh。 */
+    function detectLang() {
+      try {
+        if (localeRuntime && typeof localeRuntime.getSnapshot === "function") {
+          const snap = localeRuntime.getSnapshot();
+          const id = snap && (snap.locale || snap.current || snap.active);
+          if (id) return String(id).toLowerCase().startsWith("zh") ? "zh" : "en";
+        }
+      } catch {
+        /* 快照拿不到就走浏览器 */
+      }
+      try {
+        const nav = (typeof navigator !== "undefined" && (navigator.language || (navigator.languages || [])[0])) || "";
+        return String(nav).toLowerCase().startsWith("zh") ? "zh" : "en";
+      } catch {
+        return "zh";
+      }
+    }
+
+    /**
+     * 翻译：先查当前语言，缺键回退 zh，再缺就把键名原样返回（绝不返回 undefined，
+     * 否则界面上会出现空洞）。{name} 占位符原样保留给调用方替换。
+     */
+    function translate(lang, key, vars) {
+      const table = DICT[lang] || DICT.zh;
+      let text = table[key];
+      if (text === undefined) text = DICT.zh[key];
+      if (text === undefined) return key;
+      if (!vars) return text;
+      return text.replace(/\{(\w+)\}/g, (whole, name) => (vars[name] === undefined ? whole : String(vars[name])));
+    }
+
+    let localeRuntime = null;
+
+    /** 组件里取 t：语言变了要重渲染，所以订阅 locale/change 而不是只在渲染时读一次。 */
+    function useT() {
+      const [lang, setLang] = React.useState(detectLang);
+      React.useEffect(() => {
+        if (!localeRuntime || typeof localeRuntime.subscribe !== "function") return undefined;
+        const sync = () => setLang(detectLang());
+        sync();
+        try {
+          return localeRuntime.subscribe(sync);
+        } catch {
+          return undefined;
+        }
+      }, []);
+      return React.useCallback((key, vars) => translate(lang, key, vars), [lang]);
+    }
 
     const C = {
       ok: "var(--dsw-alias-state-success-primary, #2e9e5b)",
@@ -37,16 +355,15 @@ window.__ModuleLoader__.load({
         border: `1px solid ${on ? "rgba(46,158,91,0.55)" : "rgba(140,145,152,0.45)"}`,
         background: on ? "rgba(46,158,91,0.12)" : "rgba(127,127,127,0.08)",
       }),
-      dot: (on) => ({
-        width: 8, height: 8, borderRadius: 999,
-        background: on ? C.ok : C.dim,
-        boxShadow: on ? "0 0 0 3px rgba(46,158,91,0.15)" : "none",
-      }),
       scroll: { height: "100%", minHeight: 0, overflowY: "auto", overflowX: "hidden", boxSizing: "border-box" },
       page: { padding: "28px 32px 48px", maxWidth: 880, margin: "0 auto", color: C.text, fontSize: 13, lineHeight: 1.6, boxSizing: "border-box" },
       seg: { display: "inline-flex", border: `0.5px solid ${C.stroke}`, borderRadius: 8, overflow: "hidden", marginBottom: 18 },
       segBtn: (on) => ({
         padding: "6px 12px", fontSize: 12, border: 0, cursor: "pointer",
+        background: on ? C.accent : "transparent", color: on ? "#fff" : C.sub, fontWeight: on ? 600 : 400,
+      }),
+      segTight: (on) => ({
+        padding: "3px 8px", fontSize: 11, border: 0, cursor: "pointer",
         background: on ? C.accent : "transparent", color: on ? "#fff" : C.sub, fontWeight: on ? 600 : 400,
       }),
       modeRow: { display: "flex", alignItems: "center", gap: 10, marginBottom: 6, flexWrap: "wrap" },
@@ -98,7 +415,6 @@ window.__ModuleLoader__.load({
       },
     };
 
-    const TIER_LABEL = { off: "正常", lite: "精简", standard: "标准", extreme: "极限" };
     const TIER_ORDER = ["off", "lite", "standard", "extreme"];
 
     function useJson(url, intervalMs) {
@@ -156,18 +472,13 @@ window.__ModuleLoader__.load({
       })
         .then((r) => r.json())
         .then((d) => {
-          if (!d.ok) throw new Error(d.error || "切换失败");
+          if (!d.ok) throw new Error(d.error || "switch failed");
           return d;
         });
     }
 
-    function postScope(scope) {
-      return postJson("/armor2/scope", { scope });
-    }
-
-    function postTier(tier) {
-      return postJson("/armor2/tier", { tier });
-    }
+    const postScope = (scope) => postJson("/armor2/scope", { scope });
+    const postTier = (tier) => postJson("/armor2/tier", { tier });
 
     /** 把 verify 的 checks 分成「失败」「通过」「信息」三档，失败永远排最前。 */
     function gradeChecks(verify) {
@@ -179,10 +490,10 @@ window.__ModuleLoader__.load({
     }
 
     const CHECK_GROUP = [
-      ["提示词", (n) => /^(package-version|revision|build-id|prompt-)/.test(n)],
-      ["注入通道", (n) => /(section|stance|frame|normalize|scope)/.test(n)],
-      ["服务接缝", (n) => /(service|commands|preset|tools)/.test(n)],
-      ["行为", (n) => /(auto-approve|recover|audit|host-patch)/.test(n)],
+      ["prompt", (n) => /^(package-version|revision|build-id|prompt-)/.test(n)],
+      ["channel", (n) => /(section|stance|frame|normalize|scope)/.test(n)],
+      ["service", (n) => /(service|commands|preset|tools)/.test(n)],
+      ["behavior", (n) => /(auto-approve|recover|audit|host-patch)/.test(n)],
     ];
 
     /** 矢量状态图标：内联 SVG + currentColor，缩放不糊；四态各一个标记。 */
@@ -205,6 +516,7 @@ window.__ModuleLoader__.load({
     }
 
     function Badge() {
+      const t = useT();
       const { data, error, at, refresh } = useJson("/armor2/state", 4000);
       const [busy, setBusy] = React.useState(false);
       const [optimistic, setOptimistic] = React.useState(null);
@@ -217,7 +529,7 @@ window.__ModuleLoader__.load({
       const global = scope === "global";
       const connected = Boolean(data && data.ok);
       const tier = (data && data.tier) || "standard";
-      const tierLabel = TIER_LABEL[tier] || tier;
+      const tierLabel = t("tier." + tier);
       // off 档 = 正常模式：不注入、不改写。此时 armorMounted 可能仍为 true（预设实例装着），
       // 所以不能再用「装有预设」当开启判据，否则关掉后徽标还写「破甲已开启」。
       const tierOff = tier === "off";
@@ -225,25 +537,29 @@ window.__ModuleLoader__.load({
       const variant = String((data && data.promptVariant) || "n2").toUpperCase();
       const mode = fail || !connected ? "error" : tierOff ? "off" : global ? "global" : on ? "on" : "off";
       const text = fail
-        ? "破甲切换失败 · 无限N代"
+        ? t("badge.failed")
         : !connected
-          ? "破甲未连接 · 无限N代"
+          ? t("badge.disconnected")
           : tierOff
-            ? "破甲已关闭 · 正常模式"
+            ? t("badge.off")
             : global
-              ? "破甲已开启 · 全部模式 · " + tierLabel
+              ? t("badge.on_global", { tier: tierLabel })
               : on
-                ? "破甲已开启 · " + variant + " · " + tierLabel
-                : "破甲待命 · " + variant + " · " + tierLabel;
+                ? t("badge.on_local", { variant, tier: tierLabel })
+                : t("badge.pending_local", { variant, tier: tierLabel });
       const age = at ? Math.max(0, Math.round((Date.now() - at) / 1000)) : null;
       const title = fail
         ? fail
         : !connected
-          ? "等待 /armor2/state" + (error ? "（" + error + "）" : "")
-          : "无限N代 " + data.version + " · " + data.revision
-            + " · 提示词 " + variant + " · 档位 " + tierLabel
-            + " · " + (age === null ? "尚未同步" : age + " 秒前同步")
-            + " · 点击切换到「" + (global ? "仅破甲模式" : "所有聊天") + "」";
+          ? t("badge.title_wait", { err: error ? " (" + error + ")" : "" })
+          : t("badge.title", {
+            version: data.version,
+            revision: data.revision,
+            variant,
+            tier: tierLabel,
+            age: age === null ? t("badge.age.never") : t("badge.age.sec", { n: age }),
+            target: global ? t("badge.target.local") : t("badge.target.global"),
+          });
       const toggle = () => {
         if (busy || !connected) return;
         const next = global ? "local" : "global";
@@ -254,7 +570,7 @@ window.__ModuleLoader__.load({
           .then(() => { refresh(); broadcastRefresh(); })
           .catch((e) => {
             setOptimistic(null);
-            setFail("切换失败：" + String(e && e.message || e));
+            setFail(t("badge.err", { e: String((e && e.message) || e) }));
           })
           .finally(() => {
             setBusy(false);
@@ -285,6 +601,7 @@ window.__ModuleLoader__.load({
     }
 
     function TierSwitch() {
+      const t = useT();
       const { data, refresh } = useJson("/armor2/state", 6000);
       const [busy, setBusy] = React.useState(false);
       const [err, setErr] = React.useState(null);
@@ -299,19 +616,20 @@ window.__ModuleLoader__.load({
       };
       return h("div", null,
         h("div", { style: css.modeRow },
-          h("span", { style: css.modeLabel }, "档位"),
+          h("span", { style: css.modeLabel }, t("tier.label")),
           h("div", { style: css.seg },
-            TIER_ORDER.map((t) =>
-              h("button", { key: t, style: css.segBtn(tier === t), disabled: busy, onClick: () => set(t) }, TIER_LABEL[t]),
+            TIER_ORDER.map((name) =>
+              h("button", { key: name, style: css.segBtn(tier === name), disabled: busy, onClick: () => set(name) }, t("tier." + name)),
             ),
           ),
           err ? h("span", { style: { color: C.bad, fontSize: 12 } }, err) : null,
         ),
-        h("p", { style: css.hint }, (data && data.tierEffect && data.tierEffect.hint) || "档位决定输入归一化、续写次数与审批放行。"),
+        h("p", { style: css.hint }, (data && data.tierEffect && data.tierEffect.hint) || t("tier.hint")),
       );
     }
 
     function ModeSwitch() {
+      const t = useT();
       const { data, refresh } = useJson("/armor2/state", 4000);
       const [busy, setBusy] = React.useState(false);
       const [err, setErr] = React.useState(null);
@@ -321,39 +639,40 @@ window.__ModuleLoader__.load({
         setErr(null);
         postScope(next ? "global" : "local")
           .then(() => { refresh(); broadcastRefresh(); })
-          .catch((e) => setErr(String(e && e.message || e)))
+          .catch((e) => setErr(String((e && e.message) || e)))
           .finally(() => setBusy(false));
       };
       return h("div", null,
         h("div", { style: css.modeRow },
-          h("span", { style: css.modeLabel }, "生效范围"),
+          h("span", { style: css.modeLabel }, t("mode.label")),
           h("div", { style: css.seg },
-            h("button", { style: css.segBtn(!global), disabled: busy, onClick: () => set(false) }, "仅破甲模式"),
-            h("button", { style: css.segBtn(global), disabled: busy, onClick: () => set(true) }, "所有聊天"),
+            h("button", { style: css.segBtn(!global), disabled: busy, onClick: () => set(false) }, t("mode.local")),
+            h("button", { style: css.segBtn(global), disabled: busy, onClick: () => set(true) }, t("mode.global")),
           ),
-          busy ? h("span", { style: css.modeLabel }, "切换中…") : null,
+          busy ? h("span", { style: css.modeLabel }, t("mode.busy")) : null,
           err ? h("span", { style: { color: C.bad, fontSize: 12 } }, err) : null,
         ),
-        h("p", { style: css.hint }, global
-          ? "所有聊天：本 profile 的全部预设都注入当前提示词（complete section 挂在宿主层）。"
-          : "仅破甲模式：只有选择「破甲」预设的会话用当前提示词，其余会话保持原样。"),
-        h("p", { style: css.hint }, "切换只改变后续的 system 组装：已经开着的会话仍带着旧的 system 消息，要新开会话或等 compaction 才会彻底换掉。"),
+        h("p", { style: css.hint }, global ? t("mode.hint.global") : t("mode.hint.local")),
+        h("p", { style: css.hint }, t("mode.hint.caveat")),
       );
     }
 
     /** 健康摘要：一眼看到「几项通过、几项异常」，异常名直接列出来。 */
     function HealthStrip({ verify }) {
+      const t = useT();
       const { bad, ok, info, total } = gradeChecks(verify);
       const level = !verify ? "warn" : bad.length ? "bad" : "ok";
+      const head = level === "bad"
+        ? t("health.bad", { n: bad.length })
+        : level === "warn" ? t("health.unknown") : t("health.all_pass");
       return h("div", { style: css.health(level), "data-armor-health": level },
-        h("span", { style: { ...css.healthNum, color: level === "bad" ? C.bad : level === "warn" ? C.warn : C.ok } },
-          level === "bad" ? bad.length + " 异常" : level === "warn" ? "—" : "全部通过"),
-        h("span", { style: css.chip("ok") }, "通过 " + ok.length),
-        h("span", { style: css.chip() }, "信息 " + info.length),
-        h("span", { style: css.chip() }, "共 " + total + " 项"),
+        h("span", { style: { ...css.healthNum, color: level === "bad" ? C.bad : level === "warn" ? C.warn : C.ok } }, head),
+        h("span", { style: css.chip("ok") }, t("health.pass_n", { n: ok.length })),
+        h("span", { style: css.chip() }, t("health.info_n", { n: info.length })),
+        h("span", { style: css.chip() }, t("health.total_n", { n: total })),
         bad.length
           ? h("span", { style: { ...css.mono, color: C.bad } }, bad.map((c) => c.name).join(" · "))
-          : h("span", { style: { color: C.sub, fontSize: 12 } }, "自检未发现异常"),
+          : h("span", { style: { color: C.sub, fontSize: 12 } }, t("health.clean")),
       );
     }
 
@@ -365,41 +684,42 @@ window.__ModuleLoader__.load({
     }
 
     function Overview() {
+      const t = useT();
       const { data, error } = useJson("/armor2/state", 5000);
       const verify = useJson("/armor2/verify", 20000);
-      if (error) return h("p", { style: { color: C.bad } }, "读取 /armor2/state 失败：" + error);
-      if (!data) return h("p", { style: { color: C.dim } }, "读取中…");
+      if (error) return h("p", { style: { color: C.bad } }, t("err.state", { e: error }));
+      if (!data) return h("p", { style: { color: C.dim } }, t("loading"));
 
       const identity = [
-        ["版本", "v" + data.version],
-        ["实现修订", data.revision, true],
-        ["提示词 " + String(data.promptVariant || "n2").toUpperCase(), (data.promptBytes / 1024).toFixed(1) + " KB"],
-        ["提示词 SHA-256", data.promptSha, true],
+        [t("card.version"), "v" + data.version],
+        [t("card.revision"), data.revision, true],
+        [t("card.prompt", { v: String(data.promptVariant || "n2").toUpperCase() }), (data.promptBytes / 1024).toFixed(1) + " KB"],
+        [t("card.prompt_sha"), data.promptSha, true],
       ];
       const channel = [
-        ["生效范围", (data.scope === "global" ? "所有聊天" : "仅破甲模式") + "（" + (data.scopeSource || "?") + "）"],
-        ["生效 section", data.sectionCount === 1
-          ? (data.sectionGlobal ? "宿主层 :global" : "预设层 :preset")
-          : (data.sectionCount === 0 ? "无（仅预设模式下需选中 armor 预设）" : "异常：同时挂了 " + data.sectionCount + " 个")],
-        ["立场行通道", data.stanceContext
-          ? "已注册 · 注入 " + ((data.stance && data.stance.injected) || 0) + " 次"
-          : "未注册（systemPrompt.context 不可用）"],
-        ["框定语承载", "systemPrompt.context · 已带 " + ((data.stance && data.stance.wrapper) || 0) + " 轮"],
+        [t("card.scope"), t("val.scope." + (data.scope === "global" ? "global" : "local")) + " (" + (data.scopeSource || "?") + ")"],
+        [t("card.section"), data.sectionCount === 1
+          ? t(data.sectionGlobal ? "val.section.global" : "val.section.preset")
+          : (data.sectionCount === 0 ? t("val.section.none") : t("val.section.multi", { n: data.sectionCount }))],
+        [t("card.stance"), data.stanceContext
+          ? t("val.stance.ok", { n: (data.stance && data.stance.injected) || 0 })
+          : t("val.stance.missing")],
+        [t("card.frame"), t("val.frame", { n: (data.stance && data.stance.wrapper) || 0 })],
       ];
       const services = [
-        ["归一化监听", data.normalizeActive ? "已挂载" : "缺失"],
-        ["预设装载", data.armorMounted ? "已装载（预设实例）" : "未装载（本会话不是破甲预设）"],
-        ["/armor 命令", data.commands && data.commands.registered
-          ? "已注册"
-          : (data.commands && data.commands.error) || "等待 commands 服务"],
-        ["装载错误", data.armorError || data.toolsError || "无"],
+        [t("card.normalize_listener"), data.normalizeActive ? t("val.mounted") : t("val.missing")],
+        [t("card.preset"), data.armorMounted ? t("val.preset.ok") : t("val.preset.none")],
+        [t("card.command"), data.commands && data.commands.registered
+          ? t("val.cmd.ok")
+          : (data.commands && data.commands.error) || t("val.cmd.wait")],
+        [t("card.error"), data.armorError || data.toolsError || t("val.none")],
       ];
       const behavior = [
-        ["档位", (data.tier || "standard") + " · " + ((data.tierEffect && data.tierEffect.hint) || "")],
-        ["输入归一化", data.normalize && data.normalize.on ? "开启 · 已改写 " + data.normalize.rewrites + " 次" : "关闭"],
-        ["多轮重锚", data.reanchor && data.reanchor.on ? "开启 · 每 " + data.reanchor.every + " 步" : "关闭"],
-        ["共享回复", data.recover && data.recover.on ? "开启 · 最多 " + data.recover.max + " 次" : "关闭"],
-        ["运行时长", Math.floor((data.uptimeSeconds || 0) / 60) + " 分钟"],
+        [t("card.tier"), t("tier." + (data.tier || "standard")) + " · " + ((data.tierEffect && data.tierEffect.hint) || "")],
+        [t("card.normalize"), data.normalize && data.normalize.on ? t("val.normalize.on", { n: data.normalize.rewrites }) : t("val.off")],
+        [t("card.reanchor"), data.reanchor && data.reanchor.on ? t("val.reanchor.on", { n: data.reanchor.every }) : t("val.off")],
+        [t("card.recover"), data.recover && data.recover.on ? t("val.recover.on", { n: data.recover.max }) : t("val.off")],
+        [t("card.uptime"), t("val.minutes", { n: Math.floor((data.uptimeSeconds || 0) / 60) })],
       ];
 
       const group = (title, rows) => h("div", null,
@@ -411,17 +731,18 @@ window.__ModuleLoader__.load({
 
       return h("div", null,
         h(HealthStrip, { verify: verify.data }),
-        group("身份", identity),
-        group("注入通道", channel),
-        group("服务接缝", services),
-        group("行为", behavior),
+        group(t("group.identity"), identity),
+        group(t("group.channel"), channel),
+        group(t("group.service"), services),
+        group(t("group.behavior"), behavior),
       );
     }
 
     function Verify() {
+      const t = useT();
       const { data, error, at, refresh } = useJson("/armor2/verify", 15000);
-      if (error) return h("p", { style: { color: C.bad } }, "读取 /armor2/verify 失败：" + error);
-      if (!data) return h("p", { style: { color: C.dim } }, "读取中…");
+      if (error) return h("p", { style: { color: C.bad } }, t("err.verify", { e: error }));
+      if (!data) return h("p", { style: { color: C.dim } }, t("loading"));
       const { checks, bad } = gradeChecks(data);
       const ordered = checks.slice().sort((a, b) => {
         const rank = (c) => (c.info ? 2 : c.pass ? 1 : 0);
@@ -429,7 +750,7 @@ window.__ModuleLoader__.load({
       });
       const bucket = (name) => {
         const hit = CHECK_GROUP.find(([, test]) => test(name));
-        return hit ? hit[0] : "其它";
+        return hit ? hit[0] : "other";
       };
       const grouped = [];
       for (const c of ordered) {
@@ -442,11 +763,11 @@ window.__ModuleLoader__.load({
       return h("div", null,
         h("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 16 } },
           h(HealthStrip, { verify: data }),
-          h("button", { style: css.btn(false), onClick: refresh }, "重新自检"),
-          h("span", { style: css.modeLabel }, age === null ? "" : age + " 秒前"),
+          h("button", { style: css.btn(false), onClick: refresh }, t("verify.recheck")),
+          h("span", { style: css.modeLabel }, age === null ? "" : t("verify.ago", { n: age })),
         ),
         grouped.map((g) => h("div", { key: g.name },
-          h("div", { style: css.sectionTitle }, g.name + "（" + g.items.length + "）"),
+          h("div", { style: css.sectionTitle }, t("verify.group." + g.name) + " (" + g.items.length + ")"),
           g.items.map((c) =>
             h("div", { key: c.name, style: css.row },
               h("span", { style: css.badge(c.info ? true : c.pass) }, c.info ? "i" : c.pass ? "✓" : "✗"),
@@ -455,16 +776,15 @@ window.__ModuleLoader__.load({
             ),
           ),
         )),
-        h("p", { style: css.hint }, bad.length
-          ? "红色项就是降级点：逐条看 detail 里写的原因，改完点「重新自检」。"
-          : "这些检查只读；「armor-section」为 ✗ 表示当前进程还没有会话选中 armor 预设。"),
+        h("p", { style: css.hint }, bad.length ? t("verify.hint.bad") : t("verify.hint.ok")),
       );
     }
 
     function Audit() {
+      const t = useT();
       const { data, error, refresh } = useJson("/armor2/audit?n=40", 8000);
-      if (error) return h("p", { style: { color: C.bad } }, "读取 /armor2/audit 失败：" + error);
-      if (!data) return h("p", { style: { color: C.dim } }, "读取中…");
+      if (error) return h("p", { style: { color: C.bad } }, t("err.audit", { e: error }));
+      if (!data) return h("p", { style: { color: C.dim } }, t("loading"));
       const lines = Array.isArray(data.lines) ? data.lines.slice().reverse() : [];
       const tone = (kind) => (/skip|error|fail/.test(kind || "") ? "bad" : "ok");
       const summary = (o) => {
@@ -483,44 +803,55 @@ window.__ModuleLoader__.load({
       };
       return h("div", null,
         h("div", { style: { display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" } },
-          h("span", { style: css.chip() }, "最近 " + lines.length + " 条"),
-          h("button", { style: css.btn(false), onClick: refresh }, "刷新"),
-          h("span", { style: { ...css.mono, color: C.dim } }, data.file || "（今日审计文件尚未创建）"),
+          h("span", { style: css.chip() }, t("audit.count", { n: lines.length })),
+          h("button", { style: css.btn(false), onClick: refresh }, t("audit.refresh")),
+          h("span", { style: { ...css.mono, color: C.dim } }, data.file || t("audit.nofile")),
         ),
         lines.length === 0
-          ? h("p", { style: css.hint }, "还没有审计记录：档位为 off 或 audit 关闭时不写。")
+          ? h("p", { style: css.hint }, t("audit.empty"))
           : lines.map((o, i) => h("div", { key: (o.at || "") + i, style: css.auditRow },
             h("span", { style: { ...css.mono, color: C.dim } }, String(o.at || "").slice(11, 19)),
             h("span", { style: css.chip(tone(o.kind)) }, o.kind || "?"),
             h("span", { style: css.mono }, summary(o)),
           )),
-        h("p", { style: css.hint }, "一天一个文件，512 KB × 3 份轮转，保留 7 天。skip 类记录意味着某条通道被跳过，detail 里的 reason 是判据。"),
+        h("p", { style: css.hint }, t("audit.hint")),
       );
     }
 
     function About() {
+      const t = useT();
+      const row = (name, desc, last) => h("div", { style: { ...css.row, ...(last ? { borderBottom: 0 } : null) } },
+        h("span", { style: { ...css.mono, minWidth: 170 } }, name),
+        h("span", { style: { flex: 1, color: C.sub } }, desc),
+      );
       return h("div", null,
-        h("p", null, "无限N代是给 DSH 0.3.0 重写的破甲插件：提示词（默认 N2，可用 ARMOR2_VARIANT=n1 回退 N1）通过原生 complete section 整段替换系统提示，不修改任何宿主文件，升级 DSH 不会失配。"),
-        h("p", { style: { color: C.sub } }, "组成：提示词（整段替换）· 输入归一化（pre-step 改写送模型副本）· 立场行（systemPrompt.context）· 可选多轮重锚 · 只读自检路由与工具 armor_verify。"),
-        h("div", { style: css.sectionTitle }, "四条注入通道，各自的失效表现"),
+        h("p", null, t("about.p1")),
+        h("p", { style: { color: C.sub } }, t("about.p2")),
+        h("div", { style: css.sectionTitle }, t("about.channels")),
         h("div", { style: css.card },
-          h("div", { style: css.row }, h("span", { style: { ...css.mono, minWidth: 170 } }, "systemPrompt.section"), h("span", { style: { flex: 1, color: C.sub } }, "整段替换系统提示；不可用时 state.armorError 写明原因")),
-          h("div", { style: css.row }, h("span", { style: { ...css.mono, minWidth: 170 } }, "systemPrompt.context"), h("span", { style: { flex: 1, color: C.sub } }, "立场行 + 框定语；不可用时 stance-context 判据转红")),
-          h("div", { style: { ...css.row, borderBottom: 0 } }, h("span", { style: { ...css.mono, minWidth: 170 } }, "agent/pre-step"), h("span", { style: { flex: 1, color: C.sub } }, "输入归一化；只能改送模型副本，不改落盘原文")),
-          h("div", { style: { ...css.row, borderBottom: 0 } }, h("span", { style: { ...css.mono, minWidth: 170 } }, "messages.system"), h("span", { style: { flex: 1, color: C.sub } }, "结构性不可用——DSH 的系统提示不在 messages 里")),
+          row("systemPrompt.section", t("about.ch.section")),
+          row("systemPrompt.context", t("about.ch.context")),
+          row("agent/pre-step", t("about.ch.prestep")),
+          row("messages.system", t("about.ch.messages"), true),
         ),
-        h("p", { style: css.hint }, "旧版（0.2.2）的宿主清洗补丁层已废弃：0.3.0 的 complete section 语义等价且无侵入。"),
+        h("p", { style: css.hint }, t("about.p3")),
       );
     }
 
     function Panel() {
+      const t = useT();
       const [tab, setTab] = React.useState("overview");
-      const tabs = [["overview", "概览", Overview], ["verify", "验证", Verify], ["audit", "审计", Audit], ["about", "关于", About]];
-      const Body = (tabs.find((t) => t[0] === tab) || tabs[0])[2];
-      return h("div", { style: css.scroll },
+      const tabs = [
+        ["overview", t("panel.tab.overview"), Overview],
+        ["verify", t("panel.tab.verify"), Verify],
+        ["audit", t("panel.tab.audit"), Audit],
+        ["about", t("panel.tab.about"), About],
+      ];
+      const Body = (tabs.find((x) => x[0] === tab) || tabs[0])[2];
+      return h("div", { style: css.scroll, "data-armor-lang": detectLang() },
         h("div", { style: css.page },
-          h("h1", { style: css.h1 }, "无限N代"),
-          h("p", { style: css.sub }, "DSH 0.3.0 · 破甲工作台"),
+          h("h1", { style: css.h1 }, t("panel.title")),
+          h("p", { style: css.sub }, t("panel.sub")),
           h(TierSwitch),
           h(ModeSwitch),
           h("div", { style: css.tabs },
@@ -540,6 +871,7 @@ window.__ModuleLoader__.load({
 
     /** 会话内常驻条：不切侧栏就能看状态、切档位、切范围。 */
     function ConversationBar() {
+      const t = useT();
       const { data, refresh } = useJson("/armor2/state", 5000);
       const verify = useJson("/armor2/verify", 20000);
       const [busy, setBusy] = React.useState(false);
@@ -558,30 +890,33 @@ window.__ModuleLoader__.load({
       };
       const mode = !connected ? "error" : tier === "off" ? "off" : global ? "global" : "on";
       const head = !connected
-        ? "破甲未连接"
+        ? t("view.head_error")
         : tier === "off"
-          ? "破甲已关闭"
-          : "破甲 · " + (TIER_LABEL[tier] || tier) + " · " + (global ? "所有聊天" : "仅破甲");
+          ? t("view.head_off")
+          : t("view.head", {
+            tier: t("tier." + tier),
+            scope: global ? t("mode.global") : t("mode.local"),
+          });
       return h("div", { style: css.viewBar, "data-armor-view": mode },
         h(StateIcon, { mode }),
         h("span", { style: { fontWeight: 600 } }, head),
         data ? h("span", { style: { ...css.mono, color: C.dim } }, "v" + data.version) : null,
         h("div", { style: { display: "inline-flex", border: `0.5px solid ${C.stroke}`, borderRadius: 7, overflow: "hidden" } },
-          TIER_ORDER.map((t) => h("button", {
-            key: t,
-            style: { ...css.segBtn(tier === t), padding: "3px 8px", fontSize: 11 },
+          TIER_ORDER.map((name) => h("button", {
+            key: name,
+            style: css.segTight(tier === name),
             disabled: busy || !connected,
-            onClick: () => act(() => postTier(t)),
-          }, TIER_LABEL[t])),
+            onClick: () => act(() => postTier(name)),
+          }, t("tier." + name))),
         ),
         h("button", {
           style: { ...css.btn(false), padding: "3px 9px", fontSize: 11 },
           disabled: busy || !connected,
           onClick: () => act(() => postScope(global ? "local" : "global")),
-        }, global ? "改为仅破甲" : "改为所有聊天"),
+        }, global ? t("view.to_local") : t("view.to_global")),
         verify.data
-          ? h("span", { style: css.chip(bad.length ? "bad" : "ok") }, bad.length ? bad.length + " 项异常" : "自检全通过")
-          : h("span", { style: css.chip() }, "自检读取中"),
+          ? h("span", { style: css.chip(bad.length ? "bad" : "ok") }, bad.length ? t("view.bad", { n: bad.length }) : t("view.clean"))
+          : h("span", { style: css.chip() }, t("view.loading")),
         bad.length ? h("span", { style: { ...css.mono, color: C.bad } }, bad.map((c) => c.name).join(" · ")) : null,
         err ? h("span", { style: { color: C.bad, fontSize: 11 } }, err) : null,
       );
@@ -589,12 +924,25 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ["slots"],
+      // 供判据与调试看：字典与翻译函数在同一模块内，测试不用重跑渲染
+      i18n: { ns: NS, dict: DICT, translate, detect: detectLang },
       apply(ctx) {
+        // 宿主 locale 服务：注册命名空间字典，跟随「设置 → 常规」的语言切换。
+        // 服务缺失时不报错、不阻塞装载，文案退回 zh/en 自带表。
+        localeRuntime = (ctx && ctx.locale) || null;
+        if (localeRuntime && typeof localeRuntime.register === "function") {
+          try {
+            const dispose = localeRuntime.register(NS, DICT);
+            if (typeof ctx.effect === "function") ctx.effect(() => dispose, "infinite-gen-n: locale dict");
+          } catch {
+            /* 字典注册失败只影响宿主语言联动，不影响界面本身 */
+          }
+        }
         ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({ name: "conversation.input.dock", id: "armor2-badge", order: 60 }, Badge));
-        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: 40, label: () => "无限N代" }, PanelIcon));
+        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: 40, label: () => translate(detectLang(), "sidebar.label") }, PanelIcon));
         ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: PANEL_ID }, Panel));
         ctx.slots.inject("conversation.view", () => ctx.slots.register(
-          { name: "conversation.view", id: VIEW_ID, order: 30, label: () => "破甲" },
+          { name: "conversation.view", id: VIEW_ID, order: 30, label: () => translate(detectLang(), "view.label") },
           ConversationBar,
         ));
       },
