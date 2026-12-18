@@ -1,5 +1,73 @@
 # 更新日志
 
+## v3.13.0 — 2026-12-18 · 一个 DSH 版本对应一个插件版本
+
+### 约定变更
+
+不再维护跨版本兼容声明。`engines.dsh` 从 `"*"` 改成**精确版本串** `"0.3.0-rc.4"`：
+
+| 项 | 之前 | 现在 |
+| --- | --- | --- |
+| `engines.dsh` | `"*"`（9 个宿主版本都能装） | `"0.3.0-rc.4"`（只有它装得上） |
+| `dsh.compat.policy` | `all-dsh-versions` | `one-dsh-version` |
+| `dsh.compat.tested` | 5 条（0.2.9 → rc.4） | 恰好 1 条，且必须等于 `engines.dsh` |
+| `releases/` | 每次 `--prune` 只留最新 | 同上，现在只有 `v3.13.0` |
+| 远端 tag | v2.0.0 → v3.6.0 共 20 个 | 全部删除，只留 `v3.13.0` |
+
+宿主换版本时插件**直接装不上**（`incompatible-version`），而不是「装上了但功能少一块」。
+升级方法写进 README：跑 `tools/upgrade-audit.mjs` 确认接缝，再把 `engines.dsh` 与
+`dsh.compat.tested` 同步改成新版本号，重新打包。
+
+### 判据重写：`test/engines-all.mjs`（186 行，6 项自检）
+
+老版本证明「9 个 DSH 版本全部满足」，新版本证明反面：
+
+| 判据 | 内容 |
+| --- | --- |
+| 1 | `engines.dsh` 是精确版本串（正则 `^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`，无 `*` / `>` / `^` / `~` / `x` / 空格） |
+| 2 | 该串自满足（`satisfies(engines, engines, {includePrerelease:true})`） |
+| 3 | **其余 8 个探测版本全部不满足** —— 证明范围没漏宽 |
+| 4 | `compat.policy === "one-dsh-version"` |
+| 5 | `compat.tested` 恰好 1 条且等于 `engines.dsh` |
+| 6 | `engines.dsh` 必须等于**宿主实物版本**（从 app.asar 的 `dsh-base/package.json` 读出来比对） |
+
+第 6 条把声明钉在实测上：光写对字符串不够，还得跟装在这台机器上的宿主一致。
+
+`--self-test` 6 组，两个方向都验：
+
+```
+✓ 精确 "0.3.0-rc.4" + tested 1 条 + policy 正确 → 0 失败
+✓ "*" 通配                              → 13 项失败
+✓ ">=0.3.0-rc.2" 区间                    → 10 项失败
+✓ tested 写成 5 条                       → 1 项失败
+✓ policy 还是 "all-dsh-versions"         → 1 项失败
+✓ 与宿主实物不符（声明 rc.4 / 宿主 rc.3）  → 1 项失败
+```
+
+实跑：
+
+```
+engines.dsh = "0.3.0-rc.4"
+宿主实物    0.3.0-rc.4
+ENGINES-OK（钉住 0.3.0-rc.4：自满足，其余 8 个探测版本全部被拒，与宿主实物一致）
+```
+
+### 变异守护
+
+| 变异 | 抓它的判据 |
+| --- | --- |
+| `engines-removed`（删掉 engines 字段） | `manifest` |
+| `engines-widened`（精确串改回 `"*"`） | `engines-all` |
+
+### 同步记录
+
+- `bundle/package.json` → `3.13.0`、`engines.dsh = "0.3.0-rc.4"`；REVISION → `20261218-genn2-059-one-dsh-version`
+- `bundle/index.js` → 86,571 B · `6a78c05eea79cbffd04f1553649ae7142dc7d94fb2317c01441cae7819a835f9`
+- `bundle/client.js` → 40,325 B · `7cdad57e9ab0881a284084e11a79cd5c8d6feec84e3d54739dfcc94a53307508`（未变）
+- `releases/v3.13.0/local-dsh-infinite-gen-n-3.13.0.tgz` · 219,793 B · 24 文件（`v3.12.0` 已 prune）
+- 装态重解包：`3.13.0` / `engines.dsh 0.3.0-rc.4` / `PARITY-OK`
+- **26 套判据全绿**；变异 `engines-removed` + `engines-widened` 全部被抓
+
 ## v3.12.0 — 2026-12-18 · 移除中英双语，界面不再依赖任何语言服务
 
 ### 决定

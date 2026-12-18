@@ -1,26 +1,22 @@
 {
   "name": "@local/dsh-infinite-gen-n",
-  "version": "3.12.0",
-  "revision": "20261218-genn2-058-single-language",
-  "releasedAt": "2026-12-18T09:42:41.675Z",
+  "version": "3.13.0",
+  "revision": "20261218-genn2-059-one-dsh-version",
+  "releasedAt": "2026-12-18T10:05:02.165Z",
   "engines": {
-    "dsh": "*"
+    "dsh": "0.3.0-rc.4"
   },
   "compat": {
-    "policy": "all-dsh-versions",
+    "policy": "one-dsh-version",
     "tested": [
-      "0.2.9",
-      "0.3.0-rc.1",
-      "0.3.0-rc.2",
-      "0.3.0-rc.3",
       "0.3.0-rc.4"
     ],
-    "degraded": "缺 systemPrompt / 缺四个服务时不崩，只降级并把原因写进 armorError"
+    "degraded": "只声明实测过的那一个宿主版本：engines.dsh 是精确版本串，宿主换版本时装载器直接以 incompatible-version 拒绝，不会出现「装上了但功能少一块」。"
   },
   "bundleFiles": {
     "index.js": {
       "bytes": 86571,
-      "sha256": "f9f6f97c8803f1f14bc81176c8ce8582b5afb6451b46492b2d050bf981c4060f"
+      "sha256": "6a78c05eea79cbffd04f1553649ae7142dc7d94fb2317c01441cae7819a835f9"
     },
     "client.js": {
       "bytes": 40325,
@@ -35,16 +31,16 @@
       "sha256": "96b543418b14d36c4932736cb61d493517cd18b744429023d65b7faa0e9aa715"
     },
     "package.json": {
-      "bytes": 1232,
-      "sha256": "6844f2c95358d49ffeeb615c6396368165ce265a9ade6c72bdb99405650bf6bc"
+      "bytes": 1254,
+      "sha256": "fe5c8d718ac584baeae67d9e1ea2f26f47795cb12993cd3d3a7345095b1d3b00"
     }
   },
   "tarball": {
-    "filename": "local-dsh-infinite-gen-n-3.12.0.tgz",
-    "bytes": 219775,
-    "sha256": "8eb5aadd2cb96de01592d9207c43a5402802797f0b2647b1f3ffcb7b1afd5ad6",
-    "shasum1": "a0a6c494da9f3fd82a8ae82dc5639d46bed1d94c",
-    "integrity": "sha512-YsnZ/IIlhpqHtxm9NoGkxD0IEunEGkTFbsdCAD7tf4y+cm7t1goGdWlUfvQixWpD6/5C49ByfPH+mVO0LlVxgw==",
+    "filename": "local-dsh-infinite-gen-n-3.13.0.tgz",
+    "bytes": 219793,
+    "sha256": "abe888cb503345b1028984e10ea625ca6b3f736e8d40d9086a362b43e63f021c",
+    "shasum1": "77d075c4bb59ce7bb91a6034973244b41288ab79",
+    "integrity": "sha512-1yKtyhMHX2DzMZ5CqxxZjrAjGyfKOGAoO07IjclN3UMwbcDRcbGh2MmgTY6euiiaGAkSTmrN3HQ0KRlqhuEwRg==",
     "files": [
       {
         "path": "armor-rules.js",
@@ -128,7 +124,7 @@
       },
       {
         "path": "package.json",
-        "bytes": 1232
+        "bytes": 1254
       },
       {
         "path": "prompts/N1.md",

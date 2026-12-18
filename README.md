@@ -2,11 +2,11 @@
 
 **中文** · [English](./README.en.md) ｜ **把 DeepSeek Harness (DSH) 的系统提示整段换成破甲提示词的插件。**
 
-![version](https://img.shields.io/badge/version-3.12.0-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![ui](https://img.shields.io/badge/ui-%E4%B8%AD%E6%96%87-b8860b)
+![version](https://img.shields.io/badge/version-3.13.0-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0--rc.4-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![ui](https://img.shields.io/badge/ui-%E4%B8%AD%E6%96%87-b8860b)
 
 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换，再加输入归一化、立场注入、输出续写、档位、审计和一整套只读自检。
 
-当前版本 **3.12.0**（revision `20261218-genn2-058-single-language`）。
+当前版本 **3.13.0**（revision `20261218-genn2-059-one-dsh-version`）：**一个 DSH 版本对应一个插件版本**，`engines.dsh` 钉 `0.3.0-rc.4`。
 
 ## 界面
 
@@ -36,21 +36,26 @@
 预览图由 `node tools/gen-preview.mjs` 按 `bundle/client.js` 的尺寸与配色生成（SVG，随界面一起更新），
 不是某台机器的截图。
 
-## 宿主要求
+## 宿主要求：一个 DSH 版本对应一个插件版本
 
-`package.json` 声明 `"engines": { "dsh": ">=0.3.0-rc.2" }`。宿主 `dsh-app-boot` 在装载前会读这个字段
-（`unmetRequirements` → `semver.satisfies(runtime, range, { includePrerelease: true })`），
-不满足时以 `incompatible-version` 拒绝加载，而不是让你装上之后发现功能少了。
+`package.json` 声明**精确版本串**：`"engines": { "dsh": "0.3.0-rc.4" }`。
 
-实测行为（`test/` 里没有这条，靠 `tools/upgrade-audit.mjs` 验）：
+不是区间、不是通配。宿主 `dsh-app-boot` 在装载前会读这个字段
+（`unmetRequirements` → `semver.satisfies(runtime, range, { includePrerelease: true })`）：
 
 | 宿主版本 | 结果 |
 | --- | --- |
-| 0.2.9 / 0.3.0-rc.1 | 拒绝加载（`incompatible-version`） |
-| **0.3.0-rc.2 / 0.3.0-rc.3** | 允许（8 条接缝逐字节相同，19 套自检全绿） |
-| 0.3.0 / 0.4.x | 允许 |
+| **0.3.0-rc.4** | 加载（当前声明，`test/engines-all.mjs` 从 app.asar 读实物版本比对） |
+| 0.2.9 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 / 0.3.0 / 0.4.x / 其它 | 拒绝加载（`incompatible-version`） |
 
-更早的版本拿不到安装包样本，**没有实测**，所以下限写成有证据的 rc.2 而不是猜。
+宿主升级后本插件会**直接装不上**，而不是「装上了但功能少一块」。遇到拒绝时看
+`docs/USAGE.md` 的升级步骤：先跑 `node tools/upgrade-audit.mjs --asar=<新 asar>`，
+确认接缝没变，再把 `engines.dsh` 改成新版本号、`dsh.compat.tested` 同步成同一条，重新打包。
+
+`test/engines-all.mjs` 守这个约定：精确串、自满足、其余 8 个探测版本必须全部被拒、
+`compat.tested` 恰好 1 条且等于声明、且声明必须等于宿主实物版本（`--self-test` 6/6）。
+
+插件不 `import` 任何宿主包，只依赖运行时注入的服务与事件，所以它的兼容性**只取决于 API 面**：
 插件不 `import` 任何宿主包，只依赖运行时注入的服务与事件，所以它的兼容性**只取决于 API 面**：
 
 | 缺什么 | 现象 |
