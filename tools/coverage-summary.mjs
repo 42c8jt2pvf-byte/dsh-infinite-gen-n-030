@@ -16,7 +16,15 @@ if (!existsSync(src)) {
   process.exit(1);
 }
 
-const c = JSON.parse(readFileSync(src, "utf8"));
+// PowerShell 的 `>` 重定向默认写 UTF-16LE（FF FE 开头），bash 写 UTF-8。
+// 按 utf8 读 UTF-16 只会得到替换字符，所以先看字节序标记再决定解码方式。
+const buf = readFileSync(src);
+let text;
+if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) text = buf.toString("utf16le").replace(/^\uFEFF/, "");
+else if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) text = buf.toString("utf16le").replace(/^\uFEFF/, "");
+else text = buf.toString("utf8").replace(/^\uFEFF/, "");
+
+const c = JSON.parse(text);
 
 let md = "## 行覆盖率\n\n";
 md += `判据：${(c.suites || []).join(", ")}\n\n`;
