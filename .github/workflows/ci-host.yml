@@ -33,9 +33,13 @@ jobs:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: [self-hosted, windows, dsh-host]
     timeout-minutes: 20
+    # 这台机器只有 Windows PowerShell 5.1，没有 PowerShell Core。
+    # 不显式声明的话 GitHub 在 Windows 上默认调 pwsh，第一步就 `pwsh: command not found`。
+    defaults:
+      run:
+        shell: powershell
     steps:
       - name: 环境自检
-        shell: pwsh
         run: |
           node --version
           echo "DSH_HOME=$env:DSH_HOME"
