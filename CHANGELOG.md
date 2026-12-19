@@ -82,6 +82,50 @@ PARITY-OK（5 文件 sha + 版本 + REVISION + tarball + 导出全部一致）
 DOCS-OK（文档里的哈希与版本全部等于磁盘实物）
 ```
 
+### 宿主层进 CI：self-hosted runner dsh-host-01
+
+上一节列了「host 层在 CI 上是 skip 的，等于没被验证」。现在补上了。
+
+注册（本机 Windows，放在 `ops/gh-runner`，不入仓库）：
+
+```
+runner 2.339.1 · name dsh-host-01 · labels self-hosted,Windows,X64,dsh-host
+status=online · 进程 Runner.Listener · 日志 "Listening for Jobs"
+```
+
+`.github/workflows/ci-host.yml` 跟随 `ci` 成功后触发（`workflow_run`），检出**主 CI 跑的那个 commit**：
+
+```
+job: host-gated  success  runner=dsh-host-01  耗时 38 秒
+  1. Set up job                           success
+  2. 环境自检                              success
+  3. Run actions/checkout@v4              success
+  4. 宿主层 5 项判据                        success
+  5. 语法与行尾                            success
+  6. 文档哈希与版本                         success
+  7. 全链（quick / selftest / mutation）    success
+```
+
+宿主层实测输出（读真实 asar，不是 mock）：
+
+```
+ok  engines-all.mjs        ENGINES-OK（钉住 0.3.0-rc.4：自满足，其余 8 个探测版本全部被拒，与宿主实物一致）
+ok  host-compat.mjs        HOST-COMPAT-OK（26 条契约与宿主实物一致）
+ok  installed-parity.mjs   PARITY-OK（5 文件 sha + 版本 + REVISION + tarball + 导出全部一致）
+ok  seams.mjs              SEAMS-OK（8 条接缝与宿主源码一致）
+ok  wiring.mjs             WIRING-OK（roster / 描述 / 索引 / patch 结构 / asar 包名 五处咬合）
+TEST-ALL-OK（5 项跑完，失败 0）
+```
+
+两个 workflow 同时绿（`d7a12a0`）：`ci` success + `ci-host` success。
+
+注册时撞到的两个坑，都记在 `docs/RUNNER.md`：
+
+| 坑 | 现象 | 绕法 |
+| --- | --- | --- |
+| `Start-Process` 起 runner | `已添加项。字典中的关键字:"NO_PROXY"所添加的关键字:"no_proxy"` | 机器上有三组大小写重复的代理变量；改用 `cmd /c start /b run.cmd` |
+| 默认 shell | `pwsh: command not found`，第一个 step 就红 | 这台机器只有 PowerShell 5.1，用 `defaults.run.shell: powershell` 显式声明 |
+
 ### 同步记录
 
 - `bundle/package.json` → `3.15.0`；REVISION → `20261219-genn2-061-lf-eol`
