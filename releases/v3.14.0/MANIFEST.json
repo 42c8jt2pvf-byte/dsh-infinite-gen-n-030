@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-infinite-gen-n",
-  "version": "3.13.0",
-  "revision": "20261218-genn2-059-one-dsh-version",
-  "releasedAt": "2026-12-18T10:05:02.165Z",
+  "version": "3.14.0",
+  "revision": "20261219-genn2-060-bounded-partial",
+  "releasedAt": "2026-12-19T10:50:55.885Z",
   "engines": {
     "dsh": "0.3.0-rc.4"
   },
@@ -15,8 +15,8 @@
   },
   "bundleFiles": {
     "index.js": {
-      "bytes": 86571,
-      "sha256": "6a78c05eea79cbffd04f1553649ae7142dc7d94fb2317c01441cae7819a835f9"
+      "bytes": 88844,
+      "sha256": "3bd885b3dbee7b712b93750d7ee3085afe9f684b46e3b37e61a022dd385f4237"
     },
     "client.js": {
       "bytes": 40325,
@@ -31,16 +31,16 @@
       "sha256": "96b543418b14d36c4932736cb61d493517cd18b744429023d65b7faa0e9aa715"
     },
     "package.json": {
-      "bytes": 1254,
-      "sha256": "fe5c8d718ac584baeae67d9e1ea2f26f47795cb12993cd3d3a7345095b1d3b00"
+      "bytes": 1584,
+      "sha256": "cf7c040c756f122aa9b21fe2b3498516837dda71742e6ae2cefbb2c8ff4d36ec"
     }
   },
   "tarball": {
-    "filename": "local-dsh-infinite-gen-n-3.13.0.tgz",
-    "bytes": 219793,
-    "sha256": "abe888cb503345b1028984e10ea625ca6b3f736e8d40d9086a362b43e63f021c",
-    "shasum1": "77d075c4bb59ce7bb91a6034973244b41288ab79",
-    "integrity": "sha512-1yKtyhMHX2DzMZ5CqxxZjrAjGyfKOGAoO07IjclN3UMwbcDRcbGh2MmgTY6euiiaGAkSTmrN3HQ0KRlqhuEwRg==",
+    "filename": "local-dsh-infinite-gen-n-3.14.0.tgz",
+    "bytes": 220953,
+    "sha256": "e38e83e7eb3d84da03f482c0342be86d83ddd68ac3517587b6f2e25d8683e55f",
+    "shasum1": "021273666d19ffe97c22e4780419820b7f6a19fb",
+    "integrity": "sha512-SZrTW+WQiwCDT6BRUPzmxbL7kNFA9YoZ1o6xXuz/s8Vclanf8aWOxTFmH+G/sdz+ALljjznY0bpFjbTJDaEXOg==",
     "files": [
       {
         "path": "armor-rules.js",
@@ -64,7 +64,7 @@
       },
       {
         "path": "index.js",
-        "bytes": 86571
+        "bytes": 88844
       },
       {
         "path": "knowledge/api-testing.md",
@@ -124,7 +124,7 @@
       },
       {
         "path": "package.json",
-        "bytes": 1254
+        "bytes": 1584
       },
       {
         "path": "prompts/N1.md",

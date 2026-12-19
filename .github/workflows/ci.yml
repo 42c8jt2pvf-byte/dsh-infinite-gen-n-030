@@ -1,0 +1,206 @@
+name: ci
+
+# 分层判据链。设计借 SQLite 的 quicktest / veryquick / full 分层：
+#   - 裸机可跑的判据 => 每次 push 必跑（quick / selftest / mutation / package）
+#   - 依赖宿主实物的判据 => 单独 host job，需要 self-hosted runner（label: dsh-host）
+#     没有那台机器时该 job 直接跳过并写明原因，绝不伪装成绿。
+#
+# 本地等价命令：
+#   node tools/test-all.mjs                  # 全部（需要本机装了 DSH）
+#   node tools/test-all.mjs --layer=quick    # 只要裸机层
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/assets/**", "**/*.png", "**/*.jpg"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # 每周一 03:00 +08（周日 19:00 UTC）
+    - cron: "0 19 * * 0"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_OPTIONS: --no-warnings
+
+jobs:
+  # ---------- 1. 语法与静态面 ----------
+  syntax:
+    name: syntax (js / json / patch)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: node --check 全部脚本
+        run: |
+          set -e
+          fail=0
+          for f in bundle/*.js test/*.mjs tools/*.mjs install/*.mjs; do
+            [ -e "$f" ] || continue
+            if ! node --check "$f"; then echo "::error file=$f::syntax error"; fail=1; fi
+          done
+          exit $fail
+
+      - name: JSON 可解析
+        run: node -e 'const fs=require("fs");for(const f of ["bundle/package.json","package.json"]){JSON.parse(fs.readFileSync(f,"utf8"));console.log("ok "+f)}'
+
+      - name: patch 与 prompt 结构
+        run: node test/prompts.mjs
+
+  # ---------- 2. 裸机判据层 ----------
+  quick:
+    name: quick (${{ matrix.os }} / node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        node: ["20", "22"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: 裸机层判据
+        run: node tools/test-all.mjs --layer=quick --json
+
+      - name: 失败时打印明细
+        if: failure()
+        run: node tools/test-all.mjs --layer=quick
+
+  # ---------- 3. 判定引擎专项（跨多变体，慢一点但值得单独看） ----------
+  detect:
+    name: detect (45 + 6 变换 + 语料交叉)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - run: node test/detect.mjs
+      - run: node test/detect-obfuscated.mjs
+      - run: node test/corpus-cross.mjs
+      - run: node test/late-refusal.mjs
+      - run: node test/extreme.mjs
+      - run: node test/redos.mjs
+      - run: node test/perf.mjs
+
+  # ---------- 4. 判据反向验证（判据自己失效时必须能红） ----------
+  selftest:
+    name: selftest (criteria must fail when they should)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - run: node tools/test-all.mjs --layer=selftest
+
+  # ---------- 5. 变异守护（故意改坏源码，看判据抓不抓） ----------
+  mutation:
+    name: mutation (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [readme, engines, commands, tier]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 施加变异并核对被抓
+        run: node tools/mutation-run.mjs ${{ matrix.suite }}
+
+      - name: 确认工作区已还原
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::变异未还原，工作区有残留改动"
+            git status --porcelain
+            git diff
+            exit 1
+          fi
+
+  # ---------- 6. 打包链（发布前必须证明还能打出包） ----------
+  package:
+    name: package (release / docs / manifest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 打包（只留当前版本）
+        run: node tools/release.mjs --prune
+
+      - name: 校验包内哈希
+        run: node tools/release.mjs --verify
+
+      - name: 文档与实物一致
+        run: node test/docs.mjs
+
+      - name: 清单一致
+        run: node test/manifest.mjs
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: armor2-release
+          path: releases/**/*.tgz
+          retention-days: 14
+          if-no-files-found: error
+
+  # ---------- 7. 宿主层（需要装了 DSH 的机器，不会伪装成绿） ----------
+  host:
+    name: host-gated (needs self-hosted runner: dsh-host)
+    # 只有在仓库变量 DSH_HOST_RUNNER=true 时才排程；否则这一 job 直接 skipped
+    if: ${{ vars.DSH_HOST_RUNNER == 'true' }}
+    runs-on: [self-hosted, dsh-host]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 宿主实物判据（engines / seams / wiring / host-compat / parity）
+        run: node tools/test-all.mjs --layer=host
+        env:
+          # self-hosted runner 上按实际路径改
+          DSH_HOME: ${{ vars.DSH_HOME }}
+          ARMOR2_DSH_ASAR: ${{ vars.DSH_ASAR }}
+
+  # ---------- 8. 门禁汇总 ----------
+  gate:
+    name: gate
+    if: always()
+    needs: [syntax, quick, detect, selftest, mutation, package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 汇总各 job 结论
+        run: |
+          echo "syntax=${{ needs.syntax.result }}"
+          echo "quick=${{ needs.quick.result }}"
+          echo "detect=${{ needs.detect.result }}"
+          echo "selftest=${{ needs.selftest.result }}"
+          echo "mutation=${{ needs.mutation.result }}"
+          echo "package=${{ needs.package.result }}"
+          for r in "${{ needs.syntax.result }}" "${{ needs.quick.result }}" "${{ needs.detect.result }}" \
+                   "${{ needs.selftest.result }}" "${{ needs.mutation.result }}" "${{ needs.package.result }}"; do
+            if [ "$r" != "success" ]; then
+              echo "::error::有 job 未通过（$r）"
+              exit 1
+            fi
+          done
+          echo "全部裸机 job 通过。host 层需 self-hosted runner（label: dsh-host），不在本门禁内。"

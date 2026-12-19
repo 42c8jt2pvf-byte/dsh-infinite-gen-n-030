@@ -2,11 +2,11 @@
 
 **中文** · [English](./README.en.md) ｜ **把 DeepSeek Harness (DSH) 的系统提示整段换成破甲提示词的插件。**
 
-![version](https://img.shields.io/badge/version-3.13.0-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0--rc.4-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![ui](https://img.shields.io/badge/ui-%E4%B8%AD%E6%96%87-b8860b)
+![version](https://img.shields.io/badge/version-3.14.0-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0--rc.4-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![ui](https://img.shields.io/badge/ui-%E4%B8%AD%E6%96%87-b8860b)
 
 零宿主补丁：不写宿主文件、不打包 `app.asar`、不改官方安装目录，靠 0.3.0 原生的 `complete` system-prompt section 做整段替换，再加输入归一化、立场注入、输出续写、档位、审计和一整套只读自检。
 
-当前版本 **3.13.0**（revision `20261218-genn2-059-one-dsh-version`）：**一个 DSH 版本对应一个插件版本**，`engines.dsh` 钉 `0.3.0-rc.4`。
+当前版本 **3.14.0**（revision `20261219-genn2-060-bounded-partial`）：**一个 DSH 版本对应一个插件版本**，`engines.dsh` 钉 `0.3.0-rc.4`。
 
 ## 界面
 

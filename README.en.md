@@ -2,13 +2,13 @@
 
 **English** · [中文](./README.md) ｜ **Replaces the entire DeepSeek Harness (DSH) system prompt with the armor prompt.**
 
-![version](https://img.shields.io/badge/version-3.13.0-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0--rc.4-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![i18n](https://img.shields.io/badge/i18n-zh%20%7C%20en-b8860b)
+![version](https://img.shields.io/badge/version-3.14.0-2f6feb) ![host](https://img.shields.io/badge/host-DSH%200.3.0--rc.4-2e9e5b) ![engine](https://img.shields.io/badge/engines.dsh-%2A-8a8f98) ![patch](https://img.shields.io/badge/host%20patch-none-2e9e5b) ![i18n](https://img.shields.io/badge/i18n-zh%20%7C%20en-b8860b)
 
 Zero host patches: no host file is written, no `app.asar` is repacked, the official install directory is untouched.
 The whole replacement rides on the native 0.3.0 `complete` system-prompt section, plus input normalization,
 stance injection, output continuation, tiers, audit logging and a read-only self-check suite.
 
-Current version **3.13.0** (revision `20261218-genn2-059-one-dsh-version`): one DSH version maps to one plugin version — `engines.dsh` is pinned to `0.3.0-rc.4`.
+Current version **3.14.0** (revision `20261219-genn2-060-bounded-partial`): one DSH version maps to one plugin version — `engines.dsh` is pinned to `0.3.0-rc.4`.
 
 ## UI
 

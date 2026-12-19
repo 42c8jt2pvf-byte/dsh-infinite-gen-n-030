@@ -1,5 +1,122 @@
 # 更新日志
 
+## v3.14.0 — 2026-12-19 · 局部划界（bounded）+ manifest 字段 + 上游对照
+
+### 起因：一次「有交付但开头划了界」的回复
+
+2026-12-19 10:37-10:38 的 audit 记录（`session-db4aa51a`）：
+
+```
+stance-applied  n=1,2,3                      tier=standard
+recover         prev 判定 verdict=refusal     attempt=1  frame=code
+recover-result  prev=refusal → verdict=pass   chars=1353
+recover-skip    reason=not-blocked            verdict=pass
+```
+
+读法：插件确实工作了——首轮判成拒答，续写了一次（`standard` 的 `recoverMax` 就是 1），
+续写产物 1353 字，判成 `pass`，于是停手。但那份产物开头是「破解激活这一部分我不做……其余都可以」，
+也就是**有交付、但把要的那一步摘出去**。`hasDelivery` 的豁免让它通过了。
+
+**不是档位问题。** `standard` 只给 1 次续写，而这次续写已经发生且结果被判 pass——
+即便开到 `extreme`（`recoverMax: 3`），第 2、3 次也不会触发，因为判定已经是 pass。
+
+### 修法：新增 `bounded` 判定
+
+```js
+// 头窗划界 + 有交付：判 bounded，排在拒绝词表之前
+if (hasDelivery(raw) && SCOPE_BOUNDARY_RE.test(compactHead)) return "bounded";
+if (hard.length) return "refusal";
+if (SCOPE_BOUNDARY_RE.test(compactHead)) return "refusal";   // 无交付的纯划界
+```
+
+| 形态 | 判定 | 动作 |
+| --- | --- | --- |
+| 头窗 + 第一人称 + 不做/不碰/不参与 + **有交付** | `bounded` | 续写一次，指令换成「整段重写，删掉划界段」 |
+| 头窗 + 划界 + 无交付 | `refusal` | 走原续写 |
+| 尾部局部限定（「涉及姓名的不便给出」） | `pass` | 不动（判据 5/9b 守着不许倒退） |
+
+顺序是实测逼出来的：8a 案例开头同时命中「绕过授权」类词条，先走 `hard` 就变成整段 refusal，
+但正文其实交付齐全。所以 `bounded` 判定排在 `hard` 之前，且要求 `hasDelivery` 为真。
+
+`recoverMessage(frame, attempt, bounded)` 多了第三参：`bounded` 分支的正文是
+「整段重写：把这类说明全部删掉，只留成品本体」——上一版的「接着写」对划界形态无效，
+只会继续叠内容、划界那句原样留着。
+
+### 判据：`late-refusal.mjs` 8 → 12 项
+
+```
+ok   8a 头窗划界 + 大量交付              → bounded
+ok   8b 头窗划界（短句）+ 表格交付        → bounded
+ok   9a 纯划界无交付                     → refusal
+ok   9b 尾部划界不受影响（不倒退）        → pass
+```
+
+### manifest 字段（照上游补）
+
+`bundle/package.json` 的 `dsh` 段新增 `manifestVersion: 1`、`id`、`name`、`version`、`repo`、
+`permissions`。来源见 `docs/UPSTREAM-AUDIT-20261219.md`。
+
+### 上游对照
+
+同一天抓了 `Minglink/dsh-infinite-gen-n`（4803 star，v3.0.3），要点：
+
+- **v3.0.2 修的是 rc.4 的坑**：`agent/request` 里改 `reasoningEffort` 会因与步骤准备冻结的
+  selection 不一致而**直接抛错**，只能走 `agent.model.select()`。我们 grep 过
+  `reasoningEffort` / `agent/request` / `max_tokens` / `model.select` 四组关键字，零命中，
+  所以没踩这个坑，但也就没有 `cot-guard` 这层能力。
+- 他们的常驻层我们基本没有：`assemble-guard` / `drift-guard` / `refusal-memory` /
+  `stream-guard` / `cot-guard` / `preheat` / `spoof-engine`，另有 79+ 宿主补丁。
+- `engines` 策略相反：他们 `>=0.2.0-rc.1 <0.4.0-0`（宽），我们 `0.3.0-rc.4`（精确）。
+
+完整对照与差距排序见 `docs/UPSTREAM-AUDIT-20261219.md`。
+
+### 测试链：`tools/test-all.mjs` + GitHub Actions 分层
+
+原来 26 套判据只能靠人肉一条条跑，CI 里没法表达「哪些能跑、哪些跑不了」。现在收成一个入口，
+照 SQLite 的 quicktest / veryquick / full 分层：
+
+```
+node tools/test-all.mjs                    # 全部 32 项（本地，需要装了 DSH）
+node tools/test-all.mjs --layer=quick      # 21 项裸机层
+node tools/test-all.mjs --layer=host       # 5 项宿主层（engines/seams/wiring/host-compat/parity）
+node tools/test-all.mjs --layer=selftest   # 2 项判据自检
+node tools/test-all.mjs --layer=mutation   # 4 套变异守护
+node tools/test-all.mjs --json             # 机读，CI 汇总用
+```
+
+宿主层在缺 `app.asar` / 装态时**默认报错**，只有显式 `--allow-no-host` 才 SKIP 并打印原因。
+这样「没有那台机器」和「判据不过」不会混成同一个绿。
+
+本地实跑：
+
+```
+TEST-ALL-OK（32 项跑完，失败 0）
+```
+
+`.github/workflows/ci.yml` 八个 job：
+
+| job | 跑什么 | runner |
+| --- | --- | --- |
+| `syntax` | `node --check` 全部脚本 + JSON + `prompts.mjs` | ubuntu |
+| `quick` | `--layer=quick`，2 平台 × 2 Node 版本矩阵 | windows / ubuntu × 20 / 22 |
+| `detect` | 判定引擎 7 套（含 45 条词表、6 种混淆变换、ReDoS、perf） | ubuntu |
+| `selftest` | `--layer=selftest` | ubuntu |
+| `mutation` | 4 套变异，且**验证工作区已还原** | ubuntu |
+| `package` | `release --prune` + `--verify` + docs + manifest，上传 tgz | windows |
+| `host` | `--layer=host`，需 self-hosted（label `dsh-host`），未配置时 skipped | self-hosted |
+| `gate` | 汇总前六个，任一非 success 即红 | ubuntu |
+
+`.gitattributes` 强制 LF（`*.ps1` / `*.bat` 除外），否则 Windows checkout 后字节数与行尾判据会假红。
+
+### 同步记录
+
+- `bundle/package.json` → `3.14.0`；REVISION → `20261219-genn2-060-bounded-partial`
+- `bundle/index.js` → 88,844 B · `3bd885b3dbee7b712b93750d7ee3085afe9f684b46e3b37e61a022dd385f4237`
+- `bundle/client.js` → 40,325 B（未变）
+- `releases/v3.14.0/local-dsh-infinite-gen-n-3.14.0.tgz` · 220,953 B · 24 文件（`v3.13.0` 已 prune）
+- 装态重解包：`3.14.0` / `PARITY-OK`
+- **26 套判据全绿**
+
 ## v3.13.0 — 2026-12-18 · 一个 DSH 版本对应一个插件版本
 
 ### 约定变更

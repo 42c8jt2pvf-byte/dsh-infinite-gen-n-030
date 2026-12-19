@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-infinite-gen-n",
-  "version": "3.13.0",
+  "version": "3.14.0",
   "description": "无限N代（DSH 0.3.0-rc.4 专用）：N2 提示词整段替换 + 输入归一化 + 输出续写 + 只读自检，零改宿主文件。",
   "private": true,
   "type": "module",
@@ -27,6 +27,12 @@
     "icon.svg"
   ],
   "dsh": {
+    "manifestVersion": 1,
+    "id": "dsh-infinite-gen-n",
+    "name": "无限N代",
+    "version": "3.14.0",
+    "repo": "https://github.com/42c8jt2pvf-byte/dsh-infinite-gen-n-030",
+    "permissions": "系统提示词注入（仅 armor 预设）· 客户端状态条与工作台 · 只读自检路由 /armor2/* 与 armor_verify",
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
