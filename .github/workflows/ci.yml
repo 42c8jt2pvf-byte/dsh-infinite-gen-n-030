@@ -82,7 +82,10 @@ jobs:
         run: node tools/coverage.mjs --min=80
       - name: 覆盖率明细（进 job summary）
         if: always()
-        run: node tools/coverage.mjs --json > coverage.json; node -e "const c=require('./coverage.json');const fs=require('fs');let md='| 文件 | 覆盖 | 总计 | 占比 |\n|---|---|---|---|\n';for(const r of c.rows)md+=`| ${r.file} | ${r.covered} | ${r.total} | ${r.pct.toFixed(1)}% |\n`;md+=`\n**合计 ${c.total.covered}/${c.total.lines} = ${c.total.pct}%**\n`;fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,md)"
+        # 摘要逻辑放进脚本：原来内联的 JS 里有反引号，bash 会当命令替换执行
+        run: |
+          node tools/coverage.mjs --json > coverage.json
+          node tools/coverage-summary.mjs coverage.json
 
   mutation:
     name: mutation
