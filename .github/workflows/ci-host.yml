@@ -1,0 +1,60 @@
+name: ci-host
+
+# 宿主层判据链：engines-all / seams / wiring / host-compat / installed-parity 这 5 项
+# 要读真实的 app.asar 与 profile 装态，托管 runner 上没有，只有装了 DSH 的机器能跑。
+#
+# 触发方式：
+#   - ci.yml 成功后自动跟随（workflow_run），形成「裸机层 → 宿主层」完整链路
+#   - 手动 workflow_dispatch
+#   - 每天 04:00 +08 定时（防宿主升级后没触发过）
+#
+# 需要一台带 label `dsh-host` 的 self-hosted runner。注册方式见 docs/RUNNER.md。
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  workflow_dispatch:
+  schedule:
+    # 每天 20:00 UTC = 04:00 +08
+    - cron: "0 20 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-host
+  cancel-in-progress: false
+
+jobs:
+  host:
+    name: host-gated
+    # 跟随主 CI 时要求主 CI 绿；手动/定时始终跑
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: [self-hosted, windows, dsh-host]
+    timeout-minutes: 20
+    steps:
+      - name: 环境自检
+        shell: pwsh
+        run: |
+          node --version
+          echo "DSH_HOME=$env:DSH_HOME"
+          if (-not (Test-Path "C:\DDDD\app\deepseek\resources\app.asar")) { Write-Error "缺 app.asar" }
+
+      - uses: actions/checkout@v4
+        with:
+          # workflow_run 时要检出主 CI 跑的那个 commit，而不是默认分支头
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: 宿主层 5 项判据
+        # 这里不许带 --allow-no-host：这台机器就是宿主，缺环境就该红
+        run: node tools/test-all.mjs --layer=host
+
+      - name: 语法与行尾（宿主机器上的工作区状态也要体检）
+        run: node tools/check-syntax.mjs
+
+      - name: 文档哈希与版本
+        run: node test/docs.mjs
+
+      - name: 全链（含 quick / selftest / mutation，跨机器一致性）
+        run: node tools/test-all.mjs
