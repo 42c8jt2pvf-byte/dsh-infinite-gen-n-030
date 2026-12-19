@@ -2,7 +2,7 @@
   "name": "@local/dsh-infinite-gen-n",
   "version": "3.14.0",
   "revision": "20261219-genn2-060-bounded-partial",
-  "releasedAt": "2026-12-19T10:50:55.885Z",
+  "releasedAt": "2026-12-19T10:57:14.705Z",
   "engines": {
     "dsh": "0.3.0-rc.4"
   },
