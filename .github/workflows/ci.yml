@@ -100,6 +100,7 @@ jobs:
       - run: node tools/mutation-run.mjs engines
       - run: node tools/mutation-run.mjs commands
       - run: node tools/mutation-run.mjs tier
+      - run: node tools/mutation-run.mjs --suite=matrix
       - name: 变异后工作区必须干净
         run: |
           if [ -n "$(git status --porcelain)" ]; then

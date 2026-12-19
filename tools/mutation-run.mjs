@@ -287,6 +287,22 @@ const MUTATIONS = [
     suites: ["engines-all"],
   },
   {
+    name: "tier-off-inject",
+    why: "off 档的注入开关被打开（正常模式不再正常，用户切不到真正关掉的状态）",
+    file: "bundle/index.js",
+    find: "off: { inject: false",
+    replace: "off: { inject: true",
+    suites: ["matrix"],
+  },
+  {
+    name: "scope-normalize-loose",
+    why: "scope 归一化对非法值兜底成 local 而不是拒绝（配置写错时静默生效，用户以为改了）",
+    file: "bundle/index.js",
+    find: "return SCOPE_VALUES.has(v) ? v : null;",
+    replace: 'return SCOPE_VALUES.has(v) ? v : "local";',
+    suites: ["matrix"],
+  },
+  {
     name: "commands-retry-removed",
     why: "commands 晚到的二次等待被删（/armor 命令静默不可用，实测过 3 次 missing）",
     file: "bundle/index.js",
@@ -307,9 +323,11 @@ const MUTATIONS = [
 const args = process.argv.slice(2);
 const listOnly = args.includes("--list");
 const fileFilter = (args.find((a) => a.startsWith("--file=")) || "").slice("--file=".length);
+const suiteFilter = (args.find((a) => a.startsWith("--suite=")) || "").slice("--suite=".length);
 const filter = args.find((a) => !a.startsWith("--"));
 let list = filter ? MUTATIONS.filter((m) => m.name.includes(filter)) : MUTATIONS;
 if (fileFilter) list = list.filter((m) => (m.file || "bundle/index.js").includes(fileFilter));
+if (suiteFilter) list = list.filter((m) => (m.suites || []).includes(suiteFilter));
 
 if (listOnly) {
   for (const m of list) console.log(m.name + " · " + (m.file || "bundle/index.js") + " · " + m.why + " · 跑 " + m.suites.join("/"));

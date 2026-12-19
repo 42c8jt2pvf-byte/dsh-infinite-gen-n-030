@@ -170,6 +170,78 @@ V8 报告里的 `url` 不是 `file://`，所以进不了这一层的口径。cli
 集成：`test-all` 增加 `coverage` 层（全链 **33 项**，约 9.8 秒），CI 增加 `coverage` job，
 明细写进 job summary。
 
+### 配置矩阵：四档 × 两 scope（`test/matrix.mjs`，19 项）
+
+之前的分工是：`tier-consistency` 验档位表自洽，`off-tier` 验 off 档三关，`host-compat` 验契约。
+`scope` 只在 boot 时校验过一次，从没和档位一起跑过。而这两维是**相乘**的：
+
+```
+档位  决定  注入 / 续写次数 / 审批放行
+scope 决定  注入的**对象**（local = 只有 armor 预设会话，global = 所有会话）
+```
+
+`test/matrix.mjs` 把 8 个组合各跑一遍（临时 `DSH_HOME`，不污染真台账）：
+
+| 档位 | inject | recoverMax | autoApprove |
+| --- | --- | --- | --- |
+| off | false | 0 | false |
+| lite | true | 0 | false |
+| standard | true | 1 | false |
+| extreme | true | 3 | true |
+
+19 项判据分七组：
+
+```
+ok   1 off × local：注入/续写/审批与表一致
+ok   1 off × global：…
+ok   1 lite × local / lite × global / standard × local / standard × global
+ok   1 extreme × local / extreme × global
+ok   2 档位与 scope 正交（切档不动 scope / 换 scope 不动档位）
+ok   3 off × global 仍然不注入
+ok   4 extreme × local 审批放行仍为 true
+ok   5 scope 归一化：LOCAL / " global " / Global 通过
+ok   5 scope 非法值返回 null（不许静默兜底成 local）
+ok   6 优先级 env 最高 / config 高于文件 / 读文件 / 落到 local
+ok   7 四档 hint 与行为不矛盾
+MATRIX-OK（19 项）
+```
+
+两个交叉点是重点，因为它们是最容易写错的：
+
+- **off × global**：范围是 global，但档位是 off → 仍然不许注入。若只在 `global` 分支判「该注入」，这里就会漏。
+- **extreme × local**：审批放行开着，但注入只对 armor 预设会话生效。
+
+### 变异：第一条变异验证本身是假的
+
+加了两条变异守护：
+
+```
+tier-off-inject         off 档的注入开关被打开        → matrix 抓到
+scope-normalize-loose   非法 scope 兜底成 local       → matrix 抓到
+```
+
+但第一次手动验证时，我写的替换串是 `off: { inject: false, recoverMax: 0, autoApprove: false }`，
+而源码实际是 `off: { inject: false, recoverMax: 0, autoApprove: false, hint: "…" }` —— **漏了 hint 那段**，
+`String.replace` 找不到就原样返回，于是「变异」根本没发生，判据自然全绿。
+
+**假绿比红更危险**：它证明的不是判据有效，而是变异没生效。
+
+修完替换串后，判据按预期红了 4 项：
+
+```
+FAIL 1 off × local  :: inject 应为 false，实际 true
+FAIL 1 off × global :: inject 应为 false，实际 true
+FAIL 3 off × global 仍然不注入 :: off 档在 global 范围下注入了
+FAIL 7 四档 hint 与行为不矛盾 :: off 的 inject 与期望表不一致
+MATRIX-FAIL 4 项未过
+```
+
+顺带确认 `tools/mutation-run.mjs` 本来就有自证机制（`if (!src.includes(m.find))` → 标 `锚点未命中`
+→ 汇总成 `MUTATION-STALE`），所以之前那 4 套变异是真生效的；缺自证的是我临时手写的那一次。
+
+集成：`test-all` 全链 **35 项**；CI 的 `mutation` job 增加 `node tools/mutation-run.mjs --suite=matrix`
+（`mutation-run` 新增 `--suite=` 过滤，因为这两条变异的 name 不带 suite 前缀）。
+
 ### 同步记录
 
 - `bundle/package.json` → `3.15.0`；REVISION → `20261219-genn2-061-lf-eol`

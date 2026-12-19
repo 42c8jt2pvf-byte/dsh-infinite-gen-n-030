@@ -47,8 +47,15 @@ const SELF_TESTABLE = new Set([
   "copy.mjs",
 ]);
 
-/** 变异守护按套跑，不是按文件。 */
-const MUTATION_SUITES = ["readme", "engines", "commands", "tier"];
+/** 变异守护按套跑，不是按文件。arg 是传给 mutation-run 的参数。 */
+const MUTATION_SUITES = [
+  { label: "readme", arg: "readme" },
+  { label: "engines", arg: "engines" },
+  { label: "commands", arg: "commands" },
+  { label: "tier", arg: "tier" },
+  // matrix 的变异名不带 suite 前缀，只能按 suites 字段过滤
+  { label: "matrix", arg: "--suite=matrix" },
+];
 
 const argv = process.argv.slice(2);
 const layer = (argv.find((a) => a.startsWith("--layer=")) || "--layer=all").split("=")[1];
@@ -115,7 +122,7 @@ if (layer === "selftest" || layer === "all") {
 
 if (layer === "mutation" || layer === "all") {
   for (const suite of MUTATION_SUITES) {
-    results.push(run("mutation:" + suite, path.join(ROOT, "tools", "mutation-run.mjs"), [suite]));
+    results.push(run("mutation:" + suite.label, path.join(ROOT, "tools", "mutation-run.mjs"), [suite.arg]));
   }
 }
 
