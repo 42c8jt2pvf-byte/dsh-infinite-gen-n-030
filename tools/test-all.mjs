@@ -119,6 +119,12 @@ if (layer === "mutation" || layer === "all") {
   }
 }
 
+if (layer === "coverage" || layer === "all") {
+  // 阈值 80%：实测 82.3%（index 82.9 / normalize 75.2 / armor-rules 94.3），
+  // 留 2% 余量当护栏——低于它说明有整块路径没人跑过。
+  results.push(run("coverage (min 80%)", path.join(ROOT, "tools", "coverage.mjs"), ["--min=80"]));
+}
+
 const failed = results.filter((r) => !r.ok);
 
 if (asJson) {

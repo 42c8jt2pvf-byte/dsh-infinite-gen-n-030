@@ -68,6 +68,22 @@ jobs:
       # 缺环境时显式 skip（会在汇总里列出），不混成红也不假装绿。
       - run: node tools/test-all.mjs --layer=selftest --allow-no-host
 
+  coverage:
+    name: coverage
+    needs: syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      # 用 Node 内置 NODE_V8_COVERAGE，不装任何依赖
+      - name: 行覆盖率（阈值 80%）
+        run: node tools/coverage.mjs --min=80
+      - name: 覆盖率明细（进 job summary）
+        if: always()
+        run: node tools/coverage.mjs --json > coverage.json; node -e "const c=require('./coverage.json');const fs=require('fs');let md='| 文件 | 覆盖 | 总计 | 占比 |\n|---|---|---|---|\n';for(const r of c.rows)md+=`| ${r.file} | ${r.covered} | ${r.total} | ${r.pct.toFixed(1)}% |\n`;md+=`\n**合计 ${c.total.covered}/${c.total.lines} = ${c.total.pct}%**\n`;fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,md)"
+
   mutation:
     name: mutation
     needs: syntax

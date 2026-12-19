@@ -126,6 +126,50 @@ TEST-ALL-OK（5 项跑完，失败 0）
 | `Start-Process` 起 runner | `已添加项。字典中的关键字:"NO_PROXY"所添加的关键字:"no_proxy"` | 机器上有三组大小写重复的代理变量；改用 `cmd /c start /b run.cmd` |
 | 默认 shell | `pwsh: command not found`，第一个 step 就红 | 这台机器只有 PowerShell 5.1，用 `defaults.run.shell: powershell` 显式声明 |
 
+### 覆盖率层：`tools/coverage.mjs`（不引依赖）
+
+用 Node 内置的 `NODE_V8_COVERAGE`，不装 c8——`bundle/package.json` 是插件清单，
+往里塞 devDependencies 会污染发布包，仓库根也没有 package.json。
+
+第一个坑：**100% 假结果**。
+
+第一版算法是「只要落在任一 `count>0` 的区间里就算覆盖」，跑出来：
+
+```
+bundle/index.js   2192/2192  100.0%
+bundle/normalize.js  427/427  100.0%
+合计 2760/2760 行  100.0%
+```
+
+原因：V8 报的是**嵌套区间**，最外层 function 的 range 从 0 覆盖到文件末尾、`count>0`，
+于是只要模块被加载过一次，整份文件都被算成已覆盖。
+
+改成「每行取包含它的**最内层**区间」的 count（c8 也是这么折算的），真实数字：
+
+```
+判据：unit, detect, detect-obfuscated, late-refusal, client-runtime, stance-order, tier-consistency
+
+  bundle/index.js          1818/2192    82.9%  █████████████████···
+  bundle/normalize.js       321/427     75.2%  ███████████████·····
+  bundle/armor-rules.js     133/141     94.3%  ███████████████████·
+
+  合计 2272/2760 行  82.3%
+```
+
+阈值定 **80%**（留 2% 余量当护栏），双向验证过：
+
+```
+node tools/coverage.mjs --min=95  →  COVERAGE-FAIL（82.3% < 阈值 95%），exit 1
+node tools/coverage.mjs --min=80  →  COVERAGE-OK，exit 0
+```
+
+**未统计的**：`bundle/client.js`。它由 `test/client-runtime.mjs` 用 `new Function(...)` 加载，
+V8 报告里的 `url` 不是 `file://`，所以进不了这一层的口径。client 侧的行为由
+`client-runtime`（26 项）+ `client-static` 判据覆盖，不走覆盖率。
+
+集成：`test-all` 增加 `coverage` 层（全链 **33 项**，约 9.8 秒），CI 增加 `coverage` job，
+明细写进 job summary。
+
 ### 同步记录
 
 - `bundle/package.json` → `3.15.0`；REVISION → `20261219-genn2-061-lf-eol`
