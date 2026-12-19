@@ -57,11 +57,21 @@ test/client-runtime.mjs                tools/mutation-run.mjs
 | --- | --- |
 | `262d015`（第一版 ci.yml，多 job + 矩阵） | run failure，**jobs 为空** —— workflow 解析失败 |
 | `fa7a9c7`（极简版 + check-syntax.mjs） | `syntax` / `mutation` / `detect` 绿；`quick` / `selftest` 红（行尾偏差 6 项） |
-| 本版 | 行尾已归一，`docs` 判据本地绿 |
+| `94bc26f`（行尾归一） | `quick` / `package` 转绿；只剩 `selftest` 红（engines-all 自检要读宿主 asar，runner 上没有） |
+| `9605b61`（selftest 环境判定） | **六个 job 全绿**：syntax / quick / detect / selftest / mutation / package |
 
 第一版那个「jobs 为空」的失败形态值得记：**workflow 语法错不会给你错误信息，只会给你一个
 jobs 列表为空的 run**。定位靠 `GET /actions/runs/{id}/jobs`，无 token 时返回 `total_count: 0`，
 和「有 job 但看不到」长得一样。
+
+`selftest` 层最后一条：`engines-all.mjs --self-test` 要先从宿主 asar 提 semver，裸机必失败。
+现在这一层也做环境判定——缺宿主时 `--allow-no-host` 才放行 skip，并打印 `缺 app.asar（路径）`；
+不带那个参数时照旧报错。双向都验证过：
+
+```
+ARMOR2_DSH_ASAR=C:\nope\app.asar   --allow-no-host → TEST-ALL-OK（1 项跑完，跳过 1）
+ARMOR2_DSH_ASAR=C:\nope\app.asar   无该参数        → TEST-ALL-FAIL（失败 1），exit 1
+```
 
 ### 本地实测
 
