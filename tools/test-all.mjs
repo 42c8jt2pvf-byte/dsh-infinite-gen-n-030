@@ -102,6 +102,13 @@ if (layer === "host" || layer === "all") {
 
 if (layer === "selftest" || layer === "all") {
   for (const f of [...SELF_TESTABLE].filter((x) => allFiles.includes(x))) {
+    // engines-all 的自检要先从宿主 asar 里提 semver，裸机跑必然失败。
+    // 这不是判据不过，是环境不具备——和 host 层同样处理，绝不混成红或假绿。
+    if (f === "engines-all.mjs" && !hostAvailable) {
+      if (allowNoHost) skipped.push({ name: f + " --self-test", why: hostWhy });
+      else results.push({ name: f + " --self-test", ok: false, skipped: false, lastLine: "缺宿主环境：" + hostWhy, ms: 0 });
+      continue;
+    }
     results.push(run(f + " --self-test", path.join(TEST_DIR, f), ["--self-test"]));
   }
 }

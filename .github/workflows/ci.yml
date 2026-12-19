@@ -64,7 +64,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - run: node tools/test-all.mjs --layer=selftest
+      # --allow-no-host：runner 上没有 DSH，engines-all 的自检要读宿主 asar，
+      # 缺环境时显式 skip（会在汇总里列出），不混成红也不假装绿。
+      - run: node tools/test-all.mjs --layer=selftest --allow-no-host
 
   mutation:
     name: mutation
