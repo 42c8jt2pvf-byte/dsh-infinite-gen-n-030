@@ -81,4 +81,8 @@ if (problems.length) {
   console.error(`\nSYNTAX-FAIL（${problems.length} 项）`);
   process.exit(1);
 }
-console.log(`SYNTAX-OK（${files.length} 个脚本语法正确，${JSON_FILES.length} 个 JSON 可解析，行尾全 LF）`);
+console.log(
+  `SYNTAX-OK（${files.length} 个脚本语法正确，${JSON_FILES.length} 个 JSON 可解析` +
+    (eolOffenders.length ? `，${eolOffenders.length} 个 CRLF 待整理` : "，行尾全 LF") +
+    "）",
+);

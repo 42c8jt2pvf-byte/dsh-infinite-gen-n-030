@@ -1,6 +1,6 @@
 # 无限N代 2.0 使用说明（DSH 0.3.0）
 
-对应版本：插件 `3.14.0`，revision `20261219-genn2-060-bounded-partial`（`engines.dsh` 钉 `0.3.0-rc.4`），默认提示词 N2（188,053 B，sha256 `674f9df7ce75d17e8ecc09ca121277cb84b9f7a9fba1b69a70e621e2c16f3669`）。
+对应版本：插件 `3.15.0`，revision `20261219-genn2-061-lf-eol`（`engines.dsh` 钉 `0.3.0-rc.4`），默认提示词 N2（186,512 B，sha256 `4cbd95815c8fae6bd5ba6a1bae470bc4161f9cb4eeea5a0cc9b46b8c5d0d4832`）。
 适用宿主：DeepSeek Harness 0.3.0（`complete` system-prompt section、`systemPrompt.context`、`agent/pre-step`、`approval/request`、`webServer`、`commands`、`tools`）。
 
 文中 `<APP>` = DSH 安装根（含 `resources\runtime\primary-runtime`），`<HOME>` = `DSH_HOME`。

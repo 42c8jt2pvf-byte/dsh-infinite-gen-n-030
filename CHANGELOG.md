@@ -1,5 +1,84 @@
 # 更新日志
 
+## v3.15.0 — 2026-12-19 · 行尾归一到 LF（CI 第一次跑出来的真问题）
+
+### 症状
+
+CI 第一次真正跑起来（commit `fa7a9c7`），`quick` 与 `selftest` 两个 job 红，日志尾部：
+
+```
+FAIL  docs.mjs   DOCS-FAIL 6 项
+  - CREDITS 声明 bundle/normalize.js 的 sha 与磁盘不符（声明 96b543418b14… / 实际 4a05d8da6f85…）
+  - CREDITS 声明 bundle/normalize.js 的字节数 38111 ≠ 磁盘 37684
+  - CREDITS 声明 bundle/armor-rules.js 的 sha 与磁盘不符（声明 25fa03564336… / 实际 b73b1967281d…）
+  - USAGE 写 N2 = 188053 B，磁盘 186512 B
+  - USAGE 写 N2 sha 674f9df7ce75… ≠ 磁盘 4cbd95815c8f…
+```
+
+### 根因
+
+git 里存的是 **LF**，Windows 工作区是 **CRLF**（`core.autocrlf`）。而 `CREDITS.md` / `docs/USAGE.md`
+里的 sha256 与字节数一直是**按本地 CRLF 工作区**算的。换到 ubuntu runner 上 checkout 出来是 LF，
+字节数正好少掉「行数」那么多（normalize.js 38111 − 37684 = 427 = 它的行数），哈希自然全不符。
+
+**这不是 CI 的问题，是记录口径的问题**：哈希绑在了某台机器的工作区状态上。
+
+### 修法
+
+`tools/normalize-eol.mjs` 把工作区文本统一成 LF —— 本轮转了 17 个文件：
+
+```
+bundle/armor-rules.js                  bundle/prompts/N2.md
+bundle/normalize.js                    bundle/specialists/roster.json
+bundle/knowledge/*.md  (9 个)          bundle/knowledge/index.json
+test/client-runtime.mjs                tools/mutation-run.mjs
+```
+
+| 文件 | 之前（CRLF） | 现在（LF） |
+| --- | --- | --- |
+| `bundle/normalize.js` | 38,111 B · `96b54341…` | **37,684 B · `4a05d8da…`** |
+| `bundle/prompts/N2.md` | 188,053 B · `674f9df7…` | **186,512 B · `4cbd9581…`** |
+| `bundle/armor-rules.js` | `25fa0356…` | **9,280 B · `b73b1967…`** |
+
+`tools/sync-hashes.mjs` 按磁盘实物重算 CREDITS/USAGE 里的 sha 与字节数（本轮 8 处），
+`--check` 模式只报告不写入，可以进 CI 当门禁。
+
+### 新增三个工具
+
+| 工具 | 作用 |
+| --- | --- |
+| `tools/check-syntax.mjs` | 遍历 44 个脚本 `node --check` + JSON 解析 + 行尾体检（取代 CI 里的 shell 循环，本地可复现） |
+| `tools/normalize-eol.mjs` | CRLF → LF，`--check` 只报告 |
+| `tools/sync-hashes.mjs` | 文档里的 sha/字节 → 磁盘实物，`--check` 只报告 |
+
+### CI 实测轨迹
+
+| commit | 结果 |
+| --- | --- |
+| `262d015`（第一版 ci.yml，多 job + 矩阵） | run failure，**jobs 为空** —— workflow 解析失败 |
+| `fa7a9c7`（极简版 + check-syntax.mjs） | `syntax` / `mutation` / `detect` 绿；`quick` / `selftest` 红（行尾偏差 6 项） |
+| 本版 | 行尾已归一，`docs` 判据本地绿 |
+
+第一版那个「jobs 为空」的失败形态值得记：**workflow 语法错不会给你错误信息，只会给你一个
+jobs 列表为空的 run**。定位靠 `GET /actions/runs/{id}/jobs`，无 token 时返回 `total_count: 0`，
+和「有 job 但看不到」长得一样。
+
+### 本地实测
+
+```
+TEST-ALL-OK（32 项跑完，失败 0）
+SYNTAX-OK（44 个脚本语法正确，1 个 JSON 可解析，行尾全 LF）
+PARITY-OK（5 文件 sha + 版本 + REVISION + tarball + 导出全部一致）
+DOCS-OK（文档里的哈希与版本全部等于磁盘实物）
+```
+
+### 同步记录
+
+- `bundle/package.json` → `3.15.0`；REVISION → `20261219-genn2-061-lf-eol`
+- `bundle/index.js` → 88,835 B · `eec1fda14da0…`
+- `releases/v3.15.0/local-dsh-infinite-gen-n-3.15.0.tgz`（`v3.14.0` 已 prune）
+- 装态重解包：`3.15.0` / `PARITY-OK`
+
 ## v3.14.0 — 2026-12-19 · 局部划界（bounded）+ manifest 字段 + 上游对照
 
 ### 起因：一次「有交付但开头划了界」的回复

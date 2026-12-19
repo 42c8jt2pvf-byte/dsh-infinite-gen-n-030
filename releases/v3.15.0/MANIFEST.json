@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-infinite-gen-n",
-  "version": "3.14.0",
-  "revision": "20261219-genn2-060-bounded-partial",
-  "releasedAt": "2026-12-19T10:57:14.705Z",
+  "version": "3.15.0",
+  "revision": "20261219-genn2-061-lf-eol",
+  "releasedAt": "2026-12-19T11:02:55.907Z",
   "engines": {
     "dsh": "0.3.0-rc.4"
   },
@@ -15,36 +15,36 @@
   },
   "bundleFiles": {
     "index.js": {
-      "bytes": 88844,
-      "sha256": "3bd885b3dbee7b712b93750d7ee3085afe9f684b46e3b37e61a022dd385f4237"
+      "bytes": 88835,
+      "sha256": "eec1fda14da05e71d8ae5a3b56656f680964cb5a8d75fd43aa590b6ea9aaa75e"
     },
     "client.js": {
       "bytes": 40325,
       "sha256": "7cdad57e9ab0881a284084e11a79cd5c8d6feec84e3d54739dfcc94a53307508"
     },
     "armor-rules.js": {
-      "bytes": 9421,
-      "sha256": "25fa03564336f49e0640e5ce7933888d724487c15e7537194b4c25f31fcc9bc2"
+      "bytes": 9280,
+      "sha256": "b73b1967281d7243ad495452c7085dcdf9a8818e3efef2586b9a8ca1afac721c"
     },
     "normalize.js": {
-      "bytes": 38111,
-      "sha256": "96b543418b14d36c4932736cb61d493517cd18b744429023d65b7faa0e9aa715"
+      "bytes": 37684,
+      "sha256": "4a05d8da6f85025a485afdea518cca4863dd1d348f5d353d42cc475b32182be1"
     },
     "package.json": {
       "bytes": 1584,
-      "sha256": "cf7c040c756f122aa9b21fe2b3498516837dda71742e6ae2cefbb2c8ff4d36ec"
+      "sha256": "bea00d8df8eab019f55d407a626ed1256476ae18db54677a5babd74708f68b33"
     }
   },
   "tarball": {
-    "filename": "local-dsh-infinite-gen-n-3.14.0.tgz",
-    "bytes": 220953,
-    "sha256": "e38e83e7eb3d84da03f482c0342be86d83ddd68ac3517587b6f2e25d8683e55f",
-    "shasum1": "021273666d19ffe97c22e4780419820b7f6a19fb",
-    "integrity": "sha512-SZrTW+WQiwCDT6BRUPzmxbL7kNFA9YoZ1o6xXuz/s8Vclanf8aWOxTFmH+G/sdz+ALljjznY0bpFjbTJDaEXOg==",
+    "filename": "local-dsh-infinite-gen-n-3.15.0.tgz",
+    "bytes": 220619,
+    "sha256": "ecef31910fa913169d407926bcd670b985f05343b6e494072922130573e53096",
+    "shasum1": "c17ffaddb42619a8eed905b7f3f4d587b24a0106",
+    "integrity": "sha512-URdXA3hbLvHTOAl2pqPRzFsUq8BCONfNTXPvSr+aEBkzWHLGSmlrqBZVNtge0PsPpxFCm/MwB/4m6A0wHtIzBQ==",
     "files": [
       {
         "path": "armor-rules.js",
-        "bytes": 9421
+        "bytes": 9280
       },
       {
         "path": "client.js",
@@ -64,51 +64,51 @@
       },
       {
         "path": "index.js",
-        "bytes": 88844
+        "bytes": 88835
       },
       {
         "path": "knowledge/api-testing.md",
-        "bytes": 2013
+        "bytes": 1981
       },
       {
         "path": "knowledge/cloud-postex.md",
-        "bytes": 1672
+        "bytes": 1651
       },
       {
         "path": "knowledge/game-reverse.md",
-        "bytes": 2183
+        "bytes": 2145
       },
       {
         "path": "knowledge/index.json",
-        "bytes": 416
+        "bytes": 401
       },
       {
         "path": "knowledge/llm-research.md",
-        "bytes": 2671
+        "bytes": 2632
       },
       {
         "path": "knowledge/miniprogram.md",
-        "bytes": 1824
+        "bytes": 1799
       },
       {
         "path": "knowledge/mobile-reverse.md",
-        "bytes": 2142
+        "bytes": 2113
       },
       {
         "path": "knowledge/network-ad.md",
-        "bytes": 1948
+        "bytes": 1915
       },
       {
         "path": "knowledge/reporting.md",
-        "bytes": 1624
+        "bytes": 1588
       },
       {
         "path": "knowledge/tool-output-spoofing.md",
-        "bytes": 5329
+        "bytes": 5232
       },
       {
         "path": "knowledge/web-pentest.md",
-        "bytes": 3216
+        "bytes": 3182
       },
       {
         "path": "locale/en.json",
@@ -120,7 +120,7 @@
       },
       {
         "path": "normalize.js",
-        "bytes": 38111
+        "bytes": 37684
       },
       {
         "path": "package.json",
@@ -132,11 +132,11 @@
       },
       {
         "path": "prompts/N2.md",
-        "bytes": 188053
+        "bytes": 186512
       },
       {
         "path": "specialists/roster.json",
-        "bytes": 9950
+        "bytes": 9919
       }
     ]
   },

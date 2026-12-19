@@ -298,7 +298,7 @@ const MUTATIONS = [
     name: "readme-version-drift",
     why: "README 版本行与 package.json 脱钩（实测漂了 9 个版本没人发现）",
     file: "README.md",
-    find: "当前版本 **3.14.0**",
+    find: "当前版本 **3.15.0**",
     replace: "当前版本 **3.8.0**",
     suites: ["docs"],
   },
